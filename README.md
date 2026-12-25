@@ -9,6 +9,7 @@ The app is being rebuilt around agents, one phase at a time.
 
 ## What works now (Phases 1 to 4)
 
+- The plan is for the gym. Home and office workouts show up only after "Not going to the gym" on Home, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
 - Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
 - Sign-up with an age check, a health check, injuries, equipment, free days and usual gym time, and a plan for two weeks
 - Simple logging: large plus and minus buttons, a rest timer, and "Fix last set"
