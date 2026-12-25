@@ -2,7 +2,7 @@
 import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
 import { LIMITS } from '@coachmate/config';
 import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
-import { addDays, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
+import { addDays, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
 import { migrate, TABLES } from './schema.ts';
 import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, Session, SetLog, Theme, User, Workout } from './types.ts';
 
@@ -514,6 +514,14 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       if (answer !== 'fine') await lighten(sessionId, (await getUser())!);
     }),
     endRest: (sessionId: string) => change(() => db.run('UPDATE sessions SET rest_until = NULL, updated_at = ? WHERE id = ?', [now(), sessionId])),
+    // Moves an exercise of this workout to be done now. The sets and weights stay as planned.
+    doNow: (sessionId: string, itemId: string) => change(async () => {
+      const s = await getSession(sessionId), steps = s?.items.map((i) => ({ ...i, logged: i.logs.length })) ?? [], step = nextStep(steps), chosen = steps.find((i) => i.id === itemId);
+      if (!step || s!.endedAt !== null || !chosen || itemDone(chosen)) throw new Error('That exercise is not left in this workout.');
+      const order = steps.map((i) => i.id).filter((id) => id !== itemId);
+      order.splice(step.index, 0, itemId);
+      for (const [position, id] of order.entries()) await db.run('UPDATE session_exercises SET position = ?, updated_at = ? WHERE id = ?', [position, now(), id]);
+    }),
     skipExercise: (sessionId: string, itemId: string) => change(() => stopItem(sessionId, itemId, 'skipped')),
     endSession: (sessionId: string, reason: 'finished' | 'ended_early') => change(() => end(sessionId, reason)),
 

@@ -3,7 +3,7 @@
 
 export type Point = { x: number; y: number };
 export type Landmark = Point & { visibility: number };
-export type ExerciseId = 'squat' | 'pushup' | 'curl' | 'press' | 'lunge';
+export type ExerciseId = 'squat' | 'pushup' | 'curl' | 'press' | 'lunge' | 'row';
 type Side = 'left' | 'right';
 export type Joint = 'shoulder' | 'elbow' | 'wrist' | 'hip' | 'knee' | 'ankle';
 type Body = Record<Joint, Point>;
@@ -15,6 +15,7 @@ export type Exercise = {
   name: string;
   view: 'side' | 'front';
   bothSides?: boolean;
+  anyView?: boolean; // counted right from the front as well as from the side
   joints: Joint[];
   tip: string;
   rest: number;
@@ -63,8 +64,8 @@ const torsoLean = (s: Body) => lean(s.hip, s.shoulder);
 // faults: measured on every frame while a rep is in progress.
 export const EXERCISES: Record<ExerciseId, Exercise> = {
   squat: {
-    name: 'Squat', view: 'side', joints: ['shoulder', 'hip', 'knee', 'ankle'],
-    tip: 'Stand side-on to the camera with your whole body in view.',
+    name: 'Squat', view: 'side', anyView: true, joints: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: 'Stand with your whole body in view, facing the camera or side-on.',
     rest: 165, target: 100, minSeconds: 1.2, partialCue: 'Go lower on the next one',
     measure: ({ s }) => kneeAngle(s),
     setup: ({ s }) => (torsoLean(s) > 75 ? 'Stand up to begin' : null),
@@ -82,8 +83,8 @@ export const EXERCISES: Record<ExerciseId, Exercise> = {
     ],
   },
   curl: {
-    name: 'Bicep curl', view: 'side', joints: ['shoulder', 'elbow', 'wrist', 'hip'],
-    tip: 'Stand side-on, and curl both arms together.',
+    name: 'Bicep curl', view: 'side', anyView: true, joints: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: 'Stand facing the camera or side-on, with your hands in view.',
     rest: 150, target: 60, minSeconds: 1.2, partialCue: 'Curl all the way up',
     measure: ({ s }) => elbowAngle(s),
     setup: ({ s }) => (torsoLean(s) > 45 ? 'Stand up tall to begin' : null),
@@ -104,12 +105,20 @@ export const EXERCISES: Record<ExerciseId, Exercise> = {
     ],
   },
   lunge: {
-    name: 'Lunge', view: 'side', bothSides: true, joints: ['shoulder', 'hip', 'knee', 'ankle'],
-    tip: 'Stand side-on with room to step forward.',
+    name: 'Lunge', view: 'side', anyView: true, joints: ['shoulder', 'hip', 'knee', 'ankle'],
+    tip: 'Stand with your whole body in view and room to step.',
     rest: 160, target: 110, minSeconds: 1.2, partialCue: 'Drop your back knee lower',
     measure: ({ l, r }) => (kneeAngle(l) + kneeAngle(r)) / 2,
     setup: ({ s }) => (torsoLean(s) > 60 ? 'Stand up to begin' : null),
     faults: [{ id: 'torso', cue: 'Keep your upper body upright', value: ({ s }) => torsoLean(s), limit: 28, slack: 6 }],
+  },
+  row: {
+    name: 'Dumbbell row', view: 'side', anyView: true, joints: ['shoulder', 'elbow', 'wrist', 'hip'],
+    tip: 'Lean forward with your arms hanging, and keep your hands in view.',
+    rest: 150, target: 95, minSeconds: 1, partialCue: 'Pull your elbow higher',
+    measure: ({ s }) => elbowAngle(s),
+    setup: () => null,
+    faults: [],
   },
 };
 
@@ -121,7 +130,7 @@ function hipBend(s: Body) {
 }
 
 // The exercises in a workout that the camera can count.
-export const COUNTED: Partial<Record<string, ExerciseId>> = { 'goblet-squat': 'squat', 'bodyweight-squat': 'squat', 'push-up': 'pushup', 'bicep-curl': 'curl' };
+export const COUNTED: Partial<Record<string, ExerciseId>> = { 'goblet-squat': 'squat', 'bodyweight-squat': 'squat', 'push-up': 'pushup', 'bicep-curl': 'curl', 'dumbbell-shoulder-press': 'press', 'reverse-lunge': 'lunge', 'dumbbell-row': 'row' };
 
 const REST_SLACK = 0.2, TARGET_SLACK = 0.3; // as a share of the standard movement
 const FASTEST_SLACK = 0.3;                  // seconds

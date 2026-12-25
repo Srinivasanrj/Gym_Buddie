@@ -18,9 +18,9 @@ import { Steps } from './Steps';
 import { useNow } from './useNow';
 import { WeightScan, type ReadWeight } from './WeightScan';
 
-type Props = { fix: SetLog | null; session: Session; item: Item; setNumber: number; position: string; bar: BarProps; onSkip: () => void; sheet: ReactNode; problem: string | null; onLog: (log: SetLog) => void };
+type Props = { fix: SetLog | null; session: Session; item: Item; setNumber: number; position: string; bar: BarProps; onSkip: () => void; sheet: ReactNode; problem: string | null; onLog: (log: SetLog) => void; others: Item[]; onSwitch: (itemId: string) => void };
 
-export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, sheet, problem, onLog }: Props) {
+export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, sheet, problem, onLog, others, onSwitch }: Props) {
   const { repo, user } = useUser(), inset = useSafeAreaInsets(), e = exercise(item.exerciseId), timed = e.measure === 'seconds';
   const previous = item.logs.at(-1);
   const [last, setLast] = useState<{ weightKg: number | null; reps: number }[] | null>(null); // null while loading
@@ -52,6 +52,8 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
   const step = e.needs.includes('machine') ? user.steps.machine : user.steps.dumbbells;
 
   const canCount = COUNTED[item.exerciseId] !== undefined && hasPoseCamera, byCamera = canCount && camera === true && mode !== 'manual';
+  // The camera counts both sides together, but the plan and the log use reps for each side.
+  const sides = e.perSide ? 2 : 1, each = (count: number) => (count ? Math.max(1, Math.floor(count / sides)) : 0);
   const weightOk = !e.usesWeight || weightKg !== null, asking = canCount && !fix && mode !== 'manual' && (intro || camera === null);
   const allow = async () => {
     try {
@@ -67,9 +69,10 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
       onWeight={(w) => { setTyped(undefined); setRead(w); setNote(null); setMode('camera'); }} onType={(why) => { setNote(why ?? null); setMode('form'); }} />;
   }
   if (byCamera && last && weightOk && (mode === 'camera' || (mode === 'auto' && weight === undefined))) {
-    return <CameraSetView exerciseId={item.exerciseId} title={`${e.name}, set ${setNumber} of ${item.sets}`} aim={`Aim for ${item.repMin}–${item.repMax} reps${e.usesWeight && shown !== null ? ` with ${shown} ${user.units}` : ''}`} bar={bar} sheet={sheet} problem={problem}
-      onSave={(count, countSure, repSeconds) => onLog({ setNo: setNumber, weightKg, reps: count, repsLeft: null, countedBy: 'camera', seen: { weightBy: read?.by ?? null, confidence: read?.confidence ?? null, countSure, repSeconds } })}
-      onManual={(count, why) => { if (count !== null) setReps(count); setNote(why ?? null); setMode('manual'); }}
+    return <CameraSetView exerciseId={item.exerciseId} title={`${e.name}, set ${setNumber} of ${item.sets}`} aim={`Aim for ${item.repMin * sides}–${item.repMax * sides} reps${e.perSide ? ', both sides together' : ''}${e.usesWeight && shown !== null ? ` with ${shown} ${user.units}` : ''}`} bar={bar} sheet={sheet} problem={problem}
+      onSave={(count, countSure, repSeconds) => onLog({ setNo: setNumber, weightKg, reps: each(count), repsLeft: null, countedBy: 'camera', seen: { weightBy: read?.by ?? null, confidence: read?.confidence ?? null, countSure, repSeconds } })}
+      onManual={(count, why) => { if (count !== null) setReps(each(count)); setNote(why ?? null); setMode('manual'); }}
+      others={others} onSwitch={onSwitch}
       onWeight={e.usesWeight ? () => setMode('form') : undefined} />;
   }
   return (

@@ -76,7 +76,8 @@ test('position check names the problem', () => {
   assert.match(check('squat', move(0, 0.4)).problem!, /closer/);
   assert.match(check('squat', move(0.49)).problem!, /edge/);
   assert.match(check('squat', (lm) => lm.map((p, i) => (i === 27 || i === 28 ? { ...p, visibility: 0.1 } : p))).problem!, /can't see your feet\./);
-  assert.match(check('curl', () => simulate('press', 0)).problem!, /side-on/);
+  assert.match(check('pushup', (lm) => lm.map((p, i) => (i === 12 ? { ...p, x: p.x - 0.15, y: p.y + 0.1 } : p))).problem!, /side-on/);
+  assert.equal(check('curl', (lm) => lm.map((p, i) => ([11, 13, 15].includes(i) ? { ...p, x: p.x + 0.12 } : [23, 25, 27].includes(i) ? { ...p, x: p.x + 0.09 } : p))).problem, null); // from the front is fine too
   assert.match(check('press', (lm) => lm.map((p) => ({ ...p, x: 0.5 + (p.x - 0.5) * 0.3 }))).problem!, /face the camera/);
   assert.match(check('press', (lm) => lm.map((p) => ({ ...p, y: p.y - 0.2 }))).problem!, /above your head/);
   assert.match(check('squat', undefined, 1).problem!, /start position/);

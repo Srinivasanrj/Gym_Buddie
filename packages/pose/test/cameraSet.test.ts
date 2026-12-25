@@ -66,13 +66,13 @@ test('a slow or hot device is pointed out once, and the count is then checked wi
 });
 test('a device that needs a second for each picture is called slow, not empty', () => assert.match(play({ s: 8, fps: 1, think: 900 }).set.view.message, /slow or hot/));
 
-for (const [id, partial] of [['pushup', /Not counted\. Bring your chest/], ['curl', /Not counted\. Curl all the way/]] as const) test(`${id}: counts a set, times each rep, names half reps, and ends when the user gets up`, () => {
+for (const [id, partial, half] of [['pushup', /Not counted\. Bring your chest/, 0.65], ['curl', /Not counted\. Curl all the way/, 0.5]] as const) test(`${id}: counts a set, times each rep, names half reps, and ends when the user gets up`, () => {
   const said: string[] = [], set = new CameraSet(id, (x) => said.push(x));
   let t = 10;
   const go = (s: number, at: (i: number) => Landmark[]) => { for (let i = 0; i < s * FPS; i++, t += 1 / FPS) set.frame(at(i / FPS), A, t); };
   go(2, () => simulate(id, 0, { aspect: A }));
   go(18, (s) => simulate(id, repPhase(s, 3), { aspect: A }));
-  go(3, (s) => simulate(id, repPhase(s, 3, 0.65), { aspect: A }));
+  go(9, (s) => simulate(id, repPhase(s, 3, half), { aspect: A }));
   assert.equal(set.view.reps, 6);
   assert.match(said.at(-1)!, partial);
   assert.equal(set.repSeconds.length, 6);
@@ -84,4 +84,18 @@ test('someone standing up is not taken for a push-up', () => {
   const set = new CameraSet('pushup', () => {});
   for (let i = 0; i < 300; i++) set.frame(simulate('curl', repPhase(i / 30, 3), { aspect: A }), A, i / 30);
   assert.deepEqual([set.view.phase, set.view.reps], ['place', 0]);
+});
+test('starting without waiting loses no reps, once it is clear which exercise it is', () => {
+  const said: string[] = [], set = new CameraSet('squat', (x) => said.push(x));
+  const film = (from: number, to: number, seen: (i: number) => void = () => {}) => { for (let i = from * FPS; i < to * FPS; i++) { set.frame(simulate('squat', repPhase(i / FPS, 2), { aspect: A }), A, i / FPS); seen(i); } };
+  set.recognised(); // nothing to count yet
+  film(0, 6);
+  assert.deepEqual([set.view.phase, set.view.reps], ['place', 0]);
+  set.recognised();
+  assert.deepEqual([set.view.phase, set.view.reps, set.view.sure, set.repSeconds.length], ['count', 3, true, 3]);
+  film(6, 16);
+  assert.equal(set.view.reps, 8);
+  assert.deepEqual(said.slice(-6), ['3', '4', '5', '6', '7', '8']);
+  for (let i = 0; i < 11 * FPS; i++) set.frame(simulate('squat', 0, { aspect: A }), A, 16 + i / FPS);
+  assert.deepEqual(set.end, { reps: 8, sure: true });
 });

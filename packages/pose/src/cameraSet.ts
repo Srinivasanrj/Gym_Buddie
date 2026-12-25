@@ -1,10 +1,12 @@
 // Counts one set in front of the camera: checks the position, counts, and notices when the set is over.
 // Whenever part of the set was not seen, `sure` turns false and the user is asked. A number is never guessed.
-import { FormTracker, LOST_AFTER, type ExerciseId, type Landmark } from './engine.ts';
+import { RepCounter } from './counter.ts';
+import { LOST_AFTER, type ExerciseId, type Landmark } from './engine.ts';
 import { FRAME_GAP } from './cameraTest.ts';
-import { PositionCheck } from './position.ts';
+import { MOVING, PositionCheck } from './position.ts';
 
 export const SET_ENDS = { still: 10, gone: 4 }; // seconds without moving, or out of view, after the last rep
+const EARLY_GAP = 6; // seconds between two reps of the same set
 const CROWD_AFTER = 0.5, DARK_AFTER = 8, REMIND = 8;
 // Pictures a second, measured over 3 seconds. Simulated squats were still counted right at 5, so 10 leaves a margin.
 // The camera test asks for more, because it decides whether a device is good enough at all.
@@ -18,11 +20,12 @@ export type SetView = { phase: 'place' | 'count'; reps: number; message: string;
 export class CameraSet {
   view: SetView = { phase: 'place', reps: 0, message: STEP_IN, sure: true };
   end: { reps: number; sure: boolean } | null = null;
-  readonly repSeconds: number[] = []; // how long each rep took, to a tenth
+  repSeconds: number[] = []; // how long each rep took, to a tenth
   private readonly id: ExerciseId;
   private readonly say: (text: string) => void;
+  private early: { t: number; seconds: number; sure: boolean }[] = []; // reps done before the position check passed
   private check: PositionCheck;
-  private tracker: FormTracker;
+  private tracker: RepCounter;
   private last: number | null = null;   // the last picture with a person in it
   private seen: number | null = null;   // the last picture with every joint in view
   private moved = 0;
@@ -33,7 +36,7 @@ export class CameraSet {
   private slow = false;
   private spoken = new Map<string, number>();
 
-  constructor(id: ExerciseId, say: (text: string) => void) { this.id = id; this.say = say; this.check = new PositionCheck(id); this.tracker = new FormTracker(id); }
+  constructor(id: ExerciseId, say: (text: string) => void) { this.id = id; this.say = say; this.check = new PositionCheck(id); this.tracker = new RepCounter(id); }
 
   frame(landmarks: readonly Landmark[], aspect: number, t: number, people = 1, thinkMs = 0) {
     if (this.end || (this.last !== null && t <= this.last)) return;
@@ -47,8 +50,10 @@ export class CameraSet {
     if (crowded) { this.tell(CROWD, t); if (this.view.phase === 'count') this.set({ sure: false }); }
 
     if (this.view.phase === 'place') {
-      const { passed, problem } = this.check.update(landmarks, aspect, t);
-      if (passed && !crowded) { this.set({ phase: 'count', message: 'Start when you are ready' }); this.seen = this.moved = t; this.say('Good. Start when you are ready.'); }
+      const { passed, problem } = this.check.update(landmarks, aspect, t), before = this.early[this.early.length - 1];
+      if (before && t - before.t > EARLY_GAP) this.early = [];
+      for (const e of this.tracker.update(landmarks, aspect, t).events) if (e.type === 'rep') this.early.push({ t, seconds: e.seconds, sure: !crowded && !this.slow && (!problem || MOVING.includes(problem)) });
+      if (passed && !crowded) { this.set({ phase: 'count', message: 'Start when you are ready' }); this.seen = this.moved = t; this.early = []; this.tracker = new RepCounter(this.id); this.say('Good. Start when you are ready.'); }
       else { this.set({ message: crowded ? CROWD : problem ?? (this.slow ? SLOW : 'Good. Hold still.') }); if (problem && !crowded) this.tell(problem, t); }
       return;
     }
@@ -66,6 +71,15 @@ export class CameraSet {
     }
     this.set({ message: this.held(t) ?? message });
     this.tick(t);
+  }
+
+  // The user began without waiting, and it is clear that they are doing this exercise: the reps so far count too.
+  recognised() {
+    if (this.view.phase !== 'place' || !this.early.length || this.end || this.paused || this.last === null) return;
+    this.repSeconds = this.early.map((r) => Math.round(r.seconds * 10) / 10);
+    this.set({ phase: 'count', reps: this.early.length, message: 'Keep going', sure: this.early.every((r) => r.sure) });
+    this.seen = this.moved = this.last;
+    this.say(String(this.early.length));
   }
 
   // Call a few times a second: with nobody in view, no pictures arrive at all.
@@ -92,7 +106,7 @@ export class CameraSet {
   }
 
   // The camera was switched off in the middle: a safety message, a phone call, or another app.
-  pause() { if (this.end || this.paused) return; this.paused = true; if (this.view.reps) this.set({ sure: false }); }
+  pause() { if (this.end || this.paused) return; this.paused = true; this.early = []; if (this.view.reps) this.set({ sure: false }); }
   finish() { this.end ??= { reps: this.view.reps, sure: this.view.sure }; }
 
   private note: { text: string; until: number } | null = null;
