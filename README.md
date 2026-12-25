@@ -27,7 +27,8 @@ Not built yet: noticing arrival at the gym by location,
 the full Condition, Progress and Rest Agents (5), accounts and sync (before 6), reels (6).
 The web version cannot send reminders.
 
-Not tested yet: the camera in a real gym, weight reading with real dumbbells, a real phone (camera, reminders, microphone and voice), and Sarvam itself: chat, plans, summaries and voice have only met a stand-in.
+Not tested yet: the camera in a real gym, weight reading with real dumbbells, and a real phone (camera, reminders, microphone and voice).
+Tested with the real Sarvam service: coach chat in Hindi and Tamil, speech to text (with a generated voice, not a person) and the coach's voice. Exercise suggestions and AI summaries have only been tested with a stand-in.
 The voice still needs a test in a noisy gym in English, Tamil, Hindi and mixed speech, and a native speaker should check the Hindi and Tamil emergency words in `packages/rules/src/chat.ts`.
 
 ## Run it
@@ -128,7 +129,7 @@ npm run lint
 | `apps/mobile/src/app` | Screens (Expo Router) |
 | `apps/mobile/src/db` | Database tables, and every read and write |
 | `apps/mobile/src/features` | Chat, voice-guided workouts, reminders and the workout player |
-| `apps/server` | The coach server: Sarvam chat, planning, summaries and voice. Tested only with a stand-in |
+| `apps/server` | The coach server: Sarvam chat, planning, summaries and voice |
 | `packages/agents` | The Safety, Routine and Motivation Agents, the Coordinator and the event types |
 | `packages/rules` | Safety, planning, weights, usual gym time, voice cues, Bad Day Detection and coach wording. Fixed, tested rules with no AI |
 | `packages/exercises` | The 30 exercises |
