@@ -84,6 +84,7 @@ export default function Settings() {
       <Button title="Download my data" onPress={() => act(async () => saveText(`gym-buddie-data-${today()}.json`, await repo.exportAll()))} />
       {note && <T live bold>{note}</T>}
       <T>{DISCLAIMER}</T>
+      <T size="small" dim>Exercise recognition learned from the MM-Fit dataset (Strömbäck, Huang, Radu) and 3D Exercise Animations by SportsReflector (sportsreflector.com/animations), changed for training, licensed under CC BY 4.0.</T>
       <Button kind="danger" title="Delete everything" onPress={() => setSheet('delete')} />
     </Screen>
   );

@@ -84,7 +84,8 @@ Browsers only allow the camera on `localhost` or an `https` address.
 **Exercise model.** A small network (94,000 numbers, 96 KB, about 3 ms a look on a computer) looks at the last 3 seconds of body positions and says which exercise it sees. It runs on the device.
 It knows squat, push-up, shoulder press, lunge, dumbbell row, bicep curl, sit-up, triceps extension, side raise and jumping jack. It needs about 4 seconds and 3 equal answers.
 If you do another exercise from today's workout, it asks once whether to switch. If you start without waiting, the reps before that still count.
-It does not know gym machines, bench press, deadlifts, planks or the other exercises in the app, and may give them a wrong name. No open dataset covers those. The plan stays in charge.
+A second, bigger network (138,000 numbers, 137 KB) also knows 19 **new names that are not checked on real people yet**: leg press, leg curl, leg extension, chest press machine, lat pulldown, seated cable row, deadlift, bench press, glute bridge, plank, calf raise, pull-up, dip, triceps pushdown, rear fly, front raise, chest fly, Russian twist and mountain climber. They were learned from 3D animations of one body ([SportsReflector](https://sportsreflector.com/animations), CC BY 4.0, changed for training; plank from a drawn pose). Only the camera test uses it, and marks them "new". Workouts keep the first network, because the bigger one was slightly less sure of the 10 proven exercises: also 90 of 90 sets, but 1 false name in 92 minutes of rest. In a test on variations of the same animations, deadlift, glute bridge, dip and pushdown were recognised well, pull-up, pulldown and front raise partly, and chest press, rear fly and chest fly not.
+It does not know the treadmill, dead bug, stretches and other exercises in the app, and may give them a wrong name. The plan stays in charge.
 
 Measured on 3 workouts that were not used for training (MM-Fit; see `training/README.md`):
 

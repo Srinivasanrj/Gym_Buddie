@@ -6,7 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import type { Item } from '../db/types';
 import { batteryLeft } from '../platform/battery';
 import { hush, say } from '../platform/voice';
-import { PoseView, type Facing } from '../platform/PoseView';
+import { PoseView, prepareCamera, type Facing } from '../platform/PoseView';
 import { useUser } from '../state';
 import { HowTo } from '../ui/HowTo';
 import { Button, Sheet, T } from '../ui/components';
@@ -85,7 +85,7 @@ export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onS
       <View style={{ flex: 1 }} aria-hidden={!!over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'}>
         <View style={{ flex: 1, overflow: 'hidden' }}>
         <PoseView active={active} facing={facing} onEngine={() => setOpen(true)} onProblem={(why) => { if (set.view.reps) set.pause(); onManual(set.view.reps || null, why); }}
-          onFrame={(landmarks, aspect, t, ms, people) => { clock.seen(t); set.frame(landmarks, aspect, t, people, ms); if (eyes.frame(landmarks, aspect, t) && eyes.kind === counted) set.recognised(); }} />
+          onFrame={(landmarks, aspect, t, ms, people) => { clock.seen(t); const { reps, message } = set.view; set.frame(landmarks, aspect, t, people, ms); if (set.view.reps !== reps || set.view.message !== message) setView(set.view); if (eyes.frame(landmarks, aspect, t) && eyes.kind === counted) set.recognised(); }} />
         <View pointerEvents="none" style={{ position: 'absolute', top: inset.top + 84, left: 16, right: 116, alignItems: 'center', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 20 }}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: active ? '#FF453A' : '#8E8E93' }} />
@@ -122,6 +122,7 @@ export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onS
 
 // Shown once, before the browser or phone asks its own question.
 export function CameraIntro({ exerciseId, problem, onUse, onManual }: { exerciseId: string; problem: string | null; onUse: () => void; onManual: () => void }) {
+  useEffect(prepareCamera, []);
   return (
     <>
       <T size="title">Shall the camera count your reps?</T>

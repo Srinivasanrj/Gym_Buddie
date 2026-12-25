@@ -1,9 +1,9 @@
-import { CameraTest, EXERCISES, FrameClock, judge, KIND_NAMES, measureVideo, Recogniser, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
+import { CameraTest, EXERCISES, FrameClock, judge, KIND_NAMES, KINDS, measureVideo, proven, Recogniser, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { askCamera, cameraAllowed, PoseView, type Facing, type PoseViewProps } from '../platform/PoseView';
+import { askCamera, cameraAllowed, PoseView, prepareCamera, type Facing, type PoseViewProps } from '../platform/PoseView';
 import { readVideo, VIDEO_FPS } from '../platform/video';
 import { Button, Card, Chips, Row, Screen, Stepper, T } from '../ui/components';
 import { Back } from './Back';
@@ -12,6 +12,8 @@ import { WeightTest } from './WeightTest';
 export const CAN_TEST = __DEV__ || process.env.EXPO_PUBLIC_CAMERA_TEST === '1';
 type What = ExerciseId | 'weight' | 'find';
 const TESTS: { value: What; label: string }[] = [{ value: 'find', label: 'Which exercise' }, { value: 'squat', label: 'Squats' }, { value: 'pushup', label: 'Push-ups' }, { value: 'curl', label: 'Curls' }, { value: 'press', label: 'Shoulder presses' }, { value: 'lunge', label: 'Lunges' }, { value: 'row', label: 'Rows' }, { value: 'weight', label: 'Reading weights' }];
+const NAMES = (sure: boolean) => KINDS.flatMap((k) => (k === 'none' || proven(k) !== sure ? [] : [KIND_NAMES[k]])).join(', ').toLowerCase();
+const named = (k: keyof typeof KIND_NAMES) => (proven(k) ? KIND_NAMES[k] : `${KIND_NAMES[k]} (new)`);
 type Result = { kind: Run['kind']; measured: Measured; engine: string };
 const phoneName = () => { if (Platform.OS === 'web') return 'web browser'; const p = Platform.constants as { Manufacturer?: string; Model?: string; Release?: string; osVersion?: string; systemName?: string }; return Platform.OS === 'android' ? `${p.Manufacturer} ${p.Model}, Android ${p.Release}` : `${p.systemName} ${p.osVersion}`; };
 
@@ -25,6 +27,8 @@ export function CameraTestScreen() {
   const [found, setFound] = useState<ReturnType<typeof spot> | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [blocked, setBlocked] = useState(false);
+
+  useEffect(prepareCamera, []);
 
   const start = async () => {
     setProblem(null);
@@ -78,7 +82,7 @@ export function CameraTestScreen() {
       <T bold>How to test</T>
       <T>1. Put the {Platform.OS === 'web' ? 'computer' : 'phone'} upright, about knee to hip high, 2 to 3 metres away.</T>
       <T>2. {find ? 'Stand with your whole body in view, facing the camera or side-on.' : EXERCISES[id].tip}</T>
-      {find ? <T>3. Do any of these for at least 6 seconds: {Object.values(KIND_NAMES).join(', ').toLowerCase()}. Other exercises are not known yet and may get a wrong name.</T>
+      {find ? <T>3. Do any of these for at least 6 seconds: {NAMES(true)}. New, not yet checked on real people, so they may get a wrong name: {NAMES(false)}.</T>
         : <T>3. Do 10 full {name}s, then tap Done.{id === 'pushup' ? '' : ' Use no weight, or a light one.'}</T>}
       <T>The camera is on only during the test. Nothing is recorded and no picture leaves this device. Make sure nobody else is in the picture, and follow your gym’s camera rules.</T>
       {problem && <T live bold>{problem}</T>}
@@ -88,7 +92,7 @@ export function CameraTestScreen() {
       {found && (
         <Card>
           <T size="heading" live>{found.length ? 'I saw' : 'No exercise I know in that video'}</T>
-          {found.map((s, i) => <Row key={i} name={KIND_NAMES[s.kind]} amount={`${Math.round(s.from)}–${Math.round(s.to)} s`} />)}
+          {found.map((s, i) => <Row key={i} name={named(s.kind)} amount={`${Math.round(s.from)}–${Math.round(s.to)} s`} />)}
         </Card>
       )}
       {runs.length > 0 && !find && (
@@ -106,9 +110,9 @@ export function CameraTestScreen() {
 
 // Shows which exercise it sees, and nothing else.
 function LiveFind({ onClose }: { onClose: (why?: string) => void }) {
-  const [eyes] = useState(() => new Recogniser()), [text, setText] = useState('Step into view of the camera'), last = useRef(0);
+  const [eyes] = useState(() => new Recogniser(1, true)), [text, setText] = useState('Step into view of the camera'), last = useRef(0);
   useEffect(() => {
-    const timer = setInterval(() => setText(Date.now() - last.current > 1000 ? 'Step into view of the camera' : !eyes.kind ? 'Looking…' : eyes.kind === 'none' ? 'No exercise' : KIND_NAMES[eyes.kind]), 200);
+    const timer = setInterval(() => setText(Date.now() - last.current > 1000 ? 'Step into view of the camera' : !eyes.kind ? 'Looking…' : eyes.kind === 'none' ? 'No exercise' : named(eyes.kind)), 200);
     return () => clearInterval(timer);
   }, [eyes]);
   return <Stage big={text} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onFrame={(landmarks, aspect, t) => { last.current = Date.now(); eyes.frame(landmarks, aspect, t); }} />;
@@ -132,7 +136,7 @@ function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null
 
   const done = () => onClose({ kind: 'live', measured: test.result(), engine: `${facing.current} camera. ${engine.current.join('; ')}` });
   return <Stage big={String(view.reps)} small={view.message ?? 'I can see you'} onDone={done} onCancel={() => onClose(null)} onProblem={(why) => onClose(null, `The camera stopped. ${why}`)}
-    onFacing={(f) => { facing.current = f; }} onEngine={(e) => { engine.current.push(e); }} onFrame={(landmarks, aspect, t, ms) => { clock.seen(t); test.frame(landmarks, aspect, t, ms); }} />;
+    onFacing={(f) => { facing.current = f; }} onEngine={(e) => { engine.current.push(e); }} onFrame={(landmarks, aspect, t, ms) => { clock.seen(t); test.frame(landmarks, aspect, t, ms); setView((v) => (v.reps === test.reps ? v : { reps: test.reps, message: test.message })); }} />;
 }
 
 type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & { big: string; small?: string; onDone: () => void; onCancel?: () => void; onFacing?: (f: Facing) => void };
