@@ -13,7 +13,7 @@ const GOALS: { value: Goal; label: string }[] = [{ value: 'health', label: 'Feel
 const LEVELS: { value: Experience; label: string }[] = [{ value: 'beginner', label: 'New, or coming back' }, { value: 'intermediate', label: 'Training for 6+ months' }];
 const AREAS: { value: BodyArea; label: string }[] = [{ value: 'neck', label: 'Neck' }, { value: 'shoulder', label: 'Shoulder' }, { value: 'wrist_elbow', label: 'Wrist or elbow' }, { value: 'lower_back', label: 'Lower back' }, { value: 'hip', label: 'Hip' }, { value: 'knee', label: 'Knee' }, { value: 'ankle', label: 'Ankle' }];
 const KIT: { value: Equipment; label: string }[] = [{ value: 'dumbbells', label: 'Dumbbells' }, { value: 'bench', label: 'Bench' }, { value: 'band', label: 'Resistance band' }];
-const PLACES: { value: Place; label: string }[] = [{ value: 'gym', label: 'Gym' }, { value: 'home', label: 'Home' }, { value: 'office', label: 'Office' }];
+const AWAY: { value: Place; label: string }[] = [{ value: 'home', label: 'Home' }, { value: 'office', label: 'Office' }];
 const MINUTES: Record<Place, number[]> = { gym: [30, 45, 60], home: [10, 20, 30, 45], office: [5, 10, 15] };
 const STYLES: { value: CoachStyle; label: string }[] = [{ value: 'friendly', label: 'Friendly' }, { value: 'strict', label: 'Strict' }, { value: 'funny', label: 'Funny' }];
 const YES_NO = [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }] as const;
@@ -85,7 +85,7 @@ export function Onboarding({ initial, onSaved, onCancel }: Props) {
   const shiftWork = (i: number, by: number) => setWork(([start, end]) => (i ? [start, moveTime(end, by)] : [moveTime(start, by), end]));
   const setDay = (weekday: number, change: Partial<FreeDay> | null) => setFreeDays((days) => {
     const rest = days.filter((d) => d.weekday !== weekday), old = days.find((d) => d.weekday === weekday);
-    return change ? [...rest, { weekday, place: 'home' as const, minutes: 20, ...old, ...change }] : rest;
+    return change ? [...rest, { weekday, place: 'gym' as const, minutes: 45, ...old, ...change }] : rest;
   });
 
   return (
@@ -102,7 +102,7 @@ export function Onboarding({ initial, onSaved, onCancel }: Props) {
         <>
           <Card tone="lime" rings={{ right: 60, top: 90 }}>
           <T size="display">{initial ? 'Update your answers' : `Meet ${app.name}`}</T>
-          <T>{initial ? 'I will rebuild the rest of your plan. Workouts you have already done stay as they are.' : 'Your coach for busy work weeks. Answer a few questions and get a weekly plan for the gym, home and office.'}</T>
+          <T>{initial ? 'I will rebuild the rest of your plan. Workouts you have already done stay as they are.' : 'Your coach for busy work weeks. Answer a few questions and get a weekly gym plan. On days you cannot go, I have short workouts for home and the office.'}</T>
           </Card>
           <Card>
             <T bold>Before you start</T>
@@ -154,29 +154,35 @@ export function Onboarding({ initial, onSaved, onCancel }: Props) {
 
       {step === 'body' && (
         <>
-          <T size="title">Injuries and equipment</T>
+          <T size="title">Injuries</T>
           <T bold>Any sore or injured areas? I will leave out exercises that load them.</T>
           <Chips label="Injury" options={AREAS} selected={injuries} onPress={(v) => setInjuries((all) => toggle(all, v))} />
-          <T bold>What do you have at home or at work?</T>
-          <Chips label="Equipment" options={KIT} selected={equipment} onPress={(v) => setEquipment((all) => toggle(all, v))} />
-          <T dim>Leave these empty if there is nothing to add.</T>
+          <T dim>Leave this empty if there is nothing to add.</T>
         </>
       )}
 
       {step === 'days' && (
         <>
-          <T size="title">When can you train?</T>
+          <T size="title">When can you go to the gym?</T>
           <T>Pick the days that really work for you.</T>
           {WEEKDAYS.map((label, weekday) => {
-            const day = freeDays.find((d) => d.weekday === weekday);
+            const day = freeDays.find((d) => d.weekday === weekday), away = !!day && day.place !== 'gym';
+            const move = (place: Place) => setDay(weekday, { place, minutes: day && MINUTES[place].includes(day.minutes) ? day.minutes : MINUTES[place][1] });
             return (
               <View key={label} style={{ gap: 8 }}>
                 <Chips label="Free day" options={[{ value: weekday, label }]} selected={day ? [weekday] : []} onPress={() => setDay(weekday, day ? null : {})} />
-                {day && <Chips label={`${label} place`} options={PLACES} selected={[day.place]} onPress={(place) => setDay(weekday, { place, minutes: MINUTES[place].includes(day.minutes) ? day.minutes : MINUTES[place][1] })} />}
                 {day && <Chips label={`${label} time`} options={MINUTES[day.place].map((m) => ({ value: m, label: `${m} min` }))} selected={[day.minutes]} onPress={(minutes) => setDay(weekday, { minutes })} />}
+                {day && <Chips label={label} options={[{ value: 'away', label: 'Not at the gym this day' }]} selected={away ? ['away'] : []} onPress={() => move(away ? 'gym' : 'home')} />}
+                {away && <Chips label={`${label} place`} options={AWAY} selected={[day.place]} onPress={move} />}
               </View>
             );
           })}
+          {freeDays.some((d) => d.place !== 'gym') && (
+            <>
+              <T bold>What do you have at home or at work?</T>
+              <Chips label="Equipment" options={KIT} selected={equipment} onPress={(v) => setEquipment((all) => toggle(all, v))} />
+            </>
+          )}
         </>
       )}
 

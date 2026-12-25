@@ -1,3 +1,4 @@
+import { LIMITS } from '@coachmate/config';
 import { exercise } from '@coachmate/exercises';
 import { addDays, FOCUS_NAMES, onStop, SYMPTOMS, WEEKDAYS, weekday, weekStart } from '@coachmate/rules';
 import { useRouter } from 'expo-router';
@@ -11,7 +12,7 @@ import { Button, Card, Screen, T, type Tone } from '../../ui/components';
 // Today's workout and one Start button. Everything else lives in Coach and Profile.
 export default function Home() {
   const { repo, user, reload } = useUser(), router = useRouter();
-  const [checking, setChecking] = useState(false);
+  const [checking, setChecking] = useState(false), [away, setAway] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const { data, error } = useLoad(useCallback(async () => {
     const day = today();
@@ -41,8 +42,22 @@ export default function Home() {
         button: 'Start', onPress: () => act(async () => router.push(`/workout/${await repo.startSession(workout.id, day)}`)),
       } : { tone: 'grey', title: 'No workout planned', line: 'Add free days in Profile, under Weekly routine.' };
 
+  const quick = (mode: 'lazy' | 'busy') => act(async () => { const id = await repo.startQuick(mode, day); setAway(false); router.push(`/workout/${id}`); });
+  // Home and office workouts only show up once the user says they are not going to the gym.
+  const gym = !user.urgent && !active && !done && workout?.place === 'gym';
+  const notGoing = away && gym && (
+    <>
+      <T size="title">Not going to the gym?</T>
+      <T>Do a short one instead. No equipment needed, and your gym workout stays in the plan.</T>
+      {problem && <T live bold>{problem}</T>}
+      <Button big kind="primary" title={`At home, ${LIMITS.lazyMinutes} minutes`} onPress={() => quick('lazy')} />
+      <Button big title="At the office, 3 minutes" onPress={() => quick('busy')} />
+      <Button kind="text" title="I’m going to the gym" onPress={() => setAway(false)} />
+    </>
+  );
+
   return (
-    <Screen inTabs fill sheet={checking && (
+    <Screen inTabs fill sheet={notGoing || (checking && (
       <>
         <T size="title">Have you been medically checked?</T>
         <T>Only continue if a medical professional has checked your symptom and said you can exercise.</T>
@@ -50,9 +65,9 @@ export default function Home() {
         <Button big kind="primary" title="Yes, continue" onPress={() => act(async () => { await repo.resolveUrgent(); await reload(); setChecking(false); })} />
         <Button kind="text" title="Not yet" onPress={() => setChecking(false)} />
       </>
-    )}>
+    ))}>
       <T size="title">{WEEKDAYS[weekday(day)]}</T>
-      {(error || (problem && !checking)) && <T live bold>{problem ?? error}</T>}
+      {(error || (problem && !checking && !notGoing)) && <T live bold>{problem ?? error}</T>}
       <Card tone={view.tone} rings={{ right: 110, top: 250 }} style={{ flexGrow: 1, minHeight: 420, padding: 24 }}>
         <T size="display" style={{ fontSize: 34, lineHeight: 40 }}>{view.title}</T>
         <T style={{ fontSize: 18, lineHeight: 26 }}>{view.line}</T>
@@ -60,6 +75,7 @@ export default function Home() {
           {!user.urgent && <Squatter height={230} shirt="#8C74F5" dumbbell={!!workout?.exercises.some((e) => exercise(e.exerciseId).usesWeight)} />}
         </View>
         {view.button && <Button big kind="dark" title={view.button} onPress={view.onPress!} />}
+        {gym && <View style={{ alignItems: 'center' }}><Button small title="Not going to the gym" onPress={() => { setProblem(null); setAway(true); }} /></View>}
       </Card>
     </Screen>
   );
