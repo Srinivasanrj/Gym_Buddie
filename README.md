@@ -1,37 +1,131 @@
-# Gym Coach (React Native: Android, iOS and web)
+# Gym Buddie
 
-Counts reps and checks form through the camera. Built with Expo SDK 58. Pose detection runs on the device.
+A personal gym coach for busy desk workers. It runs on Android, iOS and the web from one codebase.
+The app name is set in `packages/config/src/app.json`.
 
-On phones it needs its own build: Expo Go cannot load the pose library.
+Gym Buddie does not replace a doctor, a trainer or a spotter.
 
-## Run in a browser
+The app is being rebuilt around agents, one phase at a time.
 
-    npm run web         # on this computer, with the camera
-    npm run build:web   # writes a website to dist/
+## What works now (Phases 1 to 4)
 
-Browsers only allow the camera on localhost or HTTPS, so host `dist/` on an HTTPS address.
-The browser downloads the pose library and model from jsDelivr and Google when a workout starts.
+- Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
+- Sign-up with an age check, a health check, injuries, equipment, free days and usual gym time, and a plan for two weeks
+- Simple logging: large plus and minus buttons, a rest timer, and "Fix last set"
+- **Safety Agent:** pain stops the exercise. Chest pain, fainting, dizziness or trouble breathing stops training and advises urgent help
+- **Routine Agent:** after 3 workouts on the same weekday it uses the middle start time instead of the answer from sign-up. Reminders are set ahead on the phone, 15 minutes after that time, at most 2 a day, and cleared when a workout starts
+- **Motivation Agent:** "It's your gym time. Coming today?" opens the chat. Lazy, busy and tired each get a smaller offer, with no AI needed
+- **Coach chat:** type, speak or tap. Free conversation uses Sarvam AI through the Vercel AI SDK (`useChat` in the app, `generateText` on the server), only after the user agrees
+- **Sarvam voice:** it understands and speaks English, Hindi, Tamil and mixed speech. If it is slow or offline, the device's own voice and hand-written coach phrases take over
+- **AI choices:** the coach can suggest other exercises for the planned weeks. It picks only from what the rules allow, the user sees every change first, and sets, reps, rest and weights stay with the rules
+- **How-to figure:** a small moving figure in the corner of every exercise. Tap it to pause
+- **Voice-guided short workouts:** 10 minutes at home, 3 at a desk, or a light stretch. One tap, then hands-free. The voice sets the pace and does not see the user, so these sets never change records or weights
+- Progress, records, history, routine, photos, measurements, data download and deletion, all stored on the device
 
-## Install on an Android phone
+Not built yet: noticing arrival at the gym by location, noticing by itself which exercise you do (it follows the plan),
+the full Condition, Progress and Rest Agents (5), accounts and sync (before 6), reels (6).
+The web version cannot send reminders.
 
-Without Android Studio (needs a free Expo account):
+Not tested yet: camera counting with real people, weight reading with real dumbbells, a real phone (camera, reminders, microphone and voice), and Sarvam itself: chat, plans, summaries and voice have only met a stand-in.
+The voice still needs a test in a noisy gym in English, Tamil, Hindi and mixed speech, and a native speaker should check the Hindi and Tamil emergency words in `packages/rules/src/chat.ts`.
 
-    npx eas-cli@latest login
-    npx eas-cli@latest build --platform android --profile preview
+## Run it
 
-Open the link it prints on the phone and install the APK.
+```bash
+npm install
+npm run web      # in a browser
+npm start        # then open it on a phone with a development build
+```
 
-With Android Studio, and the phone connected by USB:
+A development build is made with `npx expo run:android`, `npx expo run:ios` (needs a Mac), or `npx eas-cli@latest build --profile development`, from `apps/mobile`.
 
-    npm run android
+### The coach server
 
-## Develop
+Free conversation, Sarvam's voice, plan suggestions and AI summaries need the server and a Sarvam key. Everything else in the app works without them.
+Copy `apps/server/.env.example` to `apps/server/.env`, add your key there, then:
 
-    npm test
-    npm run typecheck
+```bash
+npm run coach
+```
 
-- `src/engine.ts`: exercises, form rules and their limits
-- `src/workout.ts`: sets, rest, cues and what is spoken
-- `src/coach.ts`: weekly view and advice
-- `src/PoseStage.tsx`: camera on phones
-- `src/PoseStage.web.tsx`: camera in browsers
+The key stays on the server and `.env` is ignored by git. The app finds the server on the computer that runs `npm start`;
+for a phone on the same Wi-Fi set `HOST=0.0.0.0`. For a hosted server, build the app with `EXPO_PUBLIC_COACH_URL`.
+There are no accounts yet, so do not put this server on the public internet: it only limits requests by address and by day.
+
+Model names, voices, prices and daily limits are in `apps/server/src/config.ts`. Models can also be set in `.env`.
+
+| Job | Model |
+| --- | --- |
+| Coach chat | `sarvam-105b-conversations` |
+| Exercise suggestions and summaries | `sarvam-105b`, strict JSON, every result checked again by the rules |
+| Speech to text | `saaras:v4`, live, `codemix` |
+| Text to speech | `bulbul:v4-flash`, streamed. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
+
+`npm run usage` shows tokens, audio minutes, characters and rupees for each workout. The log is `apps/server/data/usage.jsonl` and holds no words.
+
+**Before real users:** Sarvam keeps data until you set a limit. In its dashboard, open Settings, Workspace, Data policy and set the shortest time.
+
+Sarvam never gets video, camera pictures, body measurements or health answers. Email addresses, phone numbers and the user's name are taken out of written messages,
+but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
+
+### The camera
+
+In a workout, the camera counts goblet squats, bodyweight squats, push-ups and bicep curls (both arms together). It checks where you stand, counts aloud, notices when
+the set is over and saves it. If it could not see the whole set, it asks. On a slow or hot device it warns and asks too, and at 15% battery it asks before starting.
+You can always count by hand or use **Fix last set**.
+It only runs during a set. Nothing is recorded, and no picture leaves the device.
+
+Bodies are found on the device by MediaPipe: in the browser from the app's own address, on phones through
+`react-native-pose-detection`. Its usage reports to Google are switched off, by `apps/mobile/scripts/get-pose.mjs` for the
+browser and `apps/mobile/plugins/no-usage-reports.js` for Android. The first script runs by itself before `npm run web`.
+Browsers only allow the camera on `localhost` or an `https` address.
+
+**Reading the weight.** Before the first set, hold the number on the dumbbell inside the box. At least 4 pictures must agree.
+A clear number with "kg" or "lb" is used at once and said aloud. The app asks "Is this 25 kg?" when there is no unit, when the number is easily
+mistaken (25 for 2.5, 6 for 9), or when it is far from the expected weight. After 12 seconds without a number it offers the expected weight instead.
+It reads one dumbbell. It does not add up plates on a bar.
+
+The browser reads with PaddleOCR's models on ONNX Runtime, from the app's own address. iPhones use Apple's reader and Android uses ML Kit, both on the phone;
+these need a new development build. Each set stores who chose the weight, how sure the reading was, whether the whole set was seen, and the seconds for each rep.
+
+**The accuracy is not known yet.** Counting has only been tested with simulated movement, and weight reading only with drawn dumbbells.
+Of 52 clear drawings 45 were read fully, and none was read wrong without a question. Of 52 hard ones (small, blurred or tilted) only 13 were read fully, and 1 was read wrong
+without a question. That is for single pictures; the app needs 4 that agree. To measure it, open Profile,
+Settings, **Test the camera**. Choose squats, push-ups, curls or reading weights. It works live, with gym videos for counting and with photos for weights, and compares the result with yours. It passes with 15 or more
+pictures a second, the body fully visible 90% of the time, and at most 1 rep miscounted. The test is in development
+builds, and in web builds made with `EXPO_PUBLIC_CAMERA_TEST=1`.
+
+## Check it
+
+```bash
+npm test
+npm run typecheck
+npm run lint
+```
+
+## Where things are
+
+| Folder | What it holds |
+| --- | --- |
+| `apps/mobile/src/app` | Screens (Expo Router) |
+| `apps/mobile/src/db` | Database tables, and every read and write |
+| `apps/mobile/src/features` | Chat, voice-guided workouts, reminders and the workout player |
+| `apps/server` | The coach server: Sarvam chat, planning, summaries and voice. Tested only with a stand-in |
+| `packages/agents` | The Safety, Routine and Motivation Agents, the Coordinator and the event types |
+| `packages/rules` | Safety, planning, weights, usual gym time, voice cues, Bad Day Detection and coach wording. Fixed, tested rules with no AI |
+| `packages/exercises` | The 30 exercises |
+| `packages/config` | App name and limits |
+| `packages/pose` | Rep counting, the position check, camera sets and the camera test |
+
+## Hosting the web version
+
+Expo's SQLite guide asks web hosts to send these two headers. Only SQLite's synchronous calls depend on them,
+and this app uses the asynchronous ones, but send them anyway to stay on the supported setup:
+
+```
+Cross-Origin-Embedder-Policy: require-corp
+Cross-Origin-Opener-Policy: same-origin
+```
+
+`npm run build:web` and `npm run serve:web` in `apps/mobile` build the site and serve it that way on port 8091.
+Browser data belongs to one browser, and clearing site data deletes it.

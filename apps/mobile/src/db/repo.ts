@@ -1,0 +1,566 @@
+// Every read and write the app makes. SQL lives here and nowhere else.
+import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
+import { LIMITS } from '@coachmate/config';
+import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
+import { addDays, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
+import { migrate, TABLES } from './schema.ts';
+import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, Session, SetLog, Theme, User, Workout } from './types.ts';
+
+type Row = Record<string, Param>;
+type LastTime = { weightKg: number | null; reps: number };
+
+export async function openRepo(db: Db, uuid: () => string, now: () => number = Date.now) {
+  await migrate(db);
+
+  // Changes run one at a time, so two quick taps cannot mix inside one transaction.
+  let queue: Promise<unknown> = Promise.resolve();
+  const change = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = queue.then(() => db.tx(work));
+    queue = result.catch(() => {});
+    return result;
+  };
+  const insert = (table: string, row: Row) => {
+    const full: Row = { id: uuid(), updated_at: now(), ...row }, keys = Object.keys(full);
+    return db.run(`INSERT INTO ${table} (${keys.join(', ')}) VALUES (${keys.map(() => '?').join(', ')})`, Object.values(full));
+  };
+  const clear = (table: string) => db.run(`UPDATE ${table} SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL`, [now(), now()]);
+
+  // Every event goes through the Coordinator, and is saved together with the agents that acted on it.
+  async function emit(event: AppEvent): Promise<Decision> {
+    const decision = coordinate(event);
+    await insert('events', { at: now(), type: event.type, agents: decision.ran.join(','), session_id: 'sessionId' in event ? event.sessionId : null, data: JSON.stringify(event) });
+    return decision;
+  }
+
+  async function getUser(): Promise<User | null> {
+    const [p] = await db.all<Record<string, string & number>>('SELECT * FROM profiles WHERE deleted_at IS NULL LIMIT 1');
+    if (!p) return null;
+    const [s] = await db.all<{ result: ScreeningResult }>('SELECT result FROM health_screenings WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1');
+    if (!s) return null;
+    const [urgent] = await db.all<{ id: string; symptom: SymptomId }>('SELECT id, symptom FROM safety_events WHERE resolved_at IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1');
+    const injuries = await db.all<{ body_area: BodyArea }>('SELECT body_area FROM injuries WHERE deleted_at IS NULL');
+    const equipment = await db.all<{ type: Equipment }>('SELECT type FROM equipment WHERE deleted_at IS NULL');
+    const freeDays = await db.all<FreeDay>('SELECT weekday, place, minutes FROM availability WHERE deleted_at IS NULL ORDER BY weekday');
+    return {
+      name: p.name, birthYear: p.birth_year, heightCm: p.height_cm, weightKg: p.weight_kg, units: p.units as User['units'],
+      goal: p.goal as User['goal'], experience: p.experience as User['experience'], coachStyle: p.coach_style as User['coachStyle'],
+      workStart: p.work_start, workEnd: p.work_end, gymTime: p.gym_time ?? null, theme: p.theme as Theme,
+      steps: { dumbbells: p.dumbbell_step ?? LIMITS.weightStep[p.units as User['units']].dumbbells, machine: p.machine_step ?? LIMITS.weightStep[p.units as User['units']].machine },
+      injuries: injuries.map((i) => i.body_area), equipment: equipment.map((e) => e.type), freeDays, screening: s.result, urgent: urgent ?? null,
+    };
+  }
+
+  async function addPlan(user: User, start: Day, from: Day) {
+    const planId = uuid();
+    await insert('plans', { id: planId, week_start: start });
+    for (const w of buildWeek(start, { ...user, training: trainingAllowed(user.screening, false) }, from)) await addWorkout(planId, w, 'plan');
+  }
+  async function addWorkout(planId: string, w: PlannedWorkout, kind: Workout['kind']) {
+    const id = uuid();
+    await insert('planned_workouts', { id, plan_id: planId, date: w.date, place: w.place, focus: w.focus, minutes: w.minutes, status: 'planned', kind });
+    await addExercises(id, w);
+    return id;
+  }
+  async function addExercises(id: string, w: PlannedWorkout) {
+    for (const [position, e] of w.exercises.entries()) {
+      await insert('planned_exercises', { planned_workout_id: id, exercise_id: e.exerciseId, position, sets: e.sets, rep_min: e.repMin, rep_max: e.repMax, rest_seconds: e.restSeconds });
+    }
+  }
+  const planInput = (user: User): PlanInput => ({ ...user, training: trainingAllowed(user.screening, user.urgent !== null) });
+  const ahead = (today: Day) => workouts(`kind = 'plan' AND status = 'planned' AND date >= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = planned_workouts.id AND s.ended_at IS NULL AND s.deleted_at IS NULL)`, [today]);
+  async function removeWorkout(id: string) {
+    await db.run('UPDATE planned_exercises SET deleted_at = ?, updated_at = ? WHERE planned_workout_id = ?', [now(), now(), id]);
+    await db.run('UPDATE planned_workouts SET deleted_at = ?, updated_at = ? WHERE id = ?', [now(), now(), id]);
+  }
+  const modeOf = async (day: Day): Promise<DayMode | null> =>
+    (await db.all<{ mode: DayMode }>('SELECT mode FROM day_modes WHERE date = ? AND deleted_at IS NULL ORDER BY updated_at DESC LIMIT 1', [day]))[0]?.mode ?? null;
+  async function setMode(day: Day, mode: DayMode | null) {
+    await db.run('UPDATE day_modes SET deleted_at = ?, updated_at = ? WHERE date = ? AND deleted_at IS NULL', [now(), now(), day]);
+    if (mode) await insert('day_modes', { date: day, mode });
+  }
+
+  async function rest(today: Day) {
+    const planned = await workouts(`kind = 'plan' AND date >= ? AND date <= ?`, [today, addDays(today, 7)]);
+    const todays = planned.find((w) => w.date === today && w.status === 'planned'), to = todays ? moveTo(today, planned.map((w) => w.date)) : null;
+    if (todays && to) await db.run('UPDATE planned_workouts SET date = ?, moved_from = ?, updated_at = ? WHERE id = ?', [to, today, now(), todays.id]);
+    await setMode(today, 'tired');
+  }
+  async function post(m: Omit<ChatMessage, 'id'>): Promise<ChatMessage> {
+    const id = uuid();
+    await insert('chat_messages', { id, ...m, created_at: now() });
+    return { id, ...m };
+  }
+
+  // Start times of planned gym and home workouts in which something was really done, oldest first.
+  async function starts(): Promise<Start[]> {
+    const rows = await db.all<{ at: number }>(`
+      SELECT s.started_at AS at FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id
+      WHERE w.kind = 'plan' AND w.place != 'office' AND s.deleted_at IS NULL AND EXISTS (SELECT 1 FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = s.id)
+      ORDER BY s.started_at`);
+    return rows.map(({ at }) => { const d = new Date(at); return { day: toDay(d), minutes: d.getHours() * 60 + d.getMinutes() }; });
+  }
+  async function routineCheck(): Promise<(RoutineCheck & { locked: boolean }) | null> {
+    const user = await getUser(), t = now(), today = toDay(new Date(t));
+    if (!user) return null;
+    const list = await workouts('date >= ? AND date < ?', [today, addDays(today, LIMITS.reminders.daysAhead)]), all = await starts(), log = await setting<number[]>('reminder_log') ?? [];
+    return {
+      now: t, on: await setting<boolean>('reminders_on') === true, locked: user.urgent !== null,
+      days: list.filter((w) => w.kind === 'plan' && w.status === 'planned' && (w.place === 'office' || user.gymTime))
+        .map((w) => ({ date: w.date, place: w.place, usual: w.place === 'office' ? deskTime(user.workStart, user.workEnd) : usualTime(all, weekday(w.date), user.gymTime!).time })),
+      startedToday: await activeSession() !== null || list.some((w) => w.date === today && w.status !== 'planned'),
+      restingToday: await modeOf(today) === 'tired', snoozedUntil: await setting<number>('snooze'),
+      sent: log.filter((x) => x <= t && toDay(new Date(x)) === today),
+    };
+  }
+
+  // Makes sure this week and next week are planned.
+  async function fillPlans(today: Day) {
+    const user = await getUser();
+    if (!user) return;
+    for (const start of [weekStart(today), addDays(weekStart(today), 7)]) {
+      const [plan] = await db.all('SELECT id FROM plans WHERE week_start = ? AND deleted_at IS NULL', [start]);
+      if (!plan) await addPlan(user, start, today);
+    }
+  }
+
+  // After the answers change: replace what is still ahead, and keep everything already done or started.
+  async function replan(today: Day) {
+    const user = (await getUser())!, t = now();
+    const kept = `SELECT date FROM planned_workouts w WHERE w.deleted_at IS NULL AND w.kind = 'plan' AND w.date >= ? AND (w.status != 'planned' OR EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = w.id AND s.ended_at IS NULL AND s.deleted_at IS NULL))`;
+    const busy = new Set((await db.all<{ date: string }>(kept, [today])).map((r) => r.date));
+    const old = (await db.all<{ id: string; date: string }>(`SELECT id, date FROM planned_workouts WHERE deleted_at IS NULL AND kind = 'plan' AND date >= ? AND status = 'planned'`, [today])).filter((w) => !busy.has(w.date));
+    for (const w of old) await removeWorkout(w.id);
+    const from = await modeOf(today) === 'tired' ? addDays(today, 1) : today; // a rest day stays a rest day
+    await db.run('UPDATE plans SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL AND week_start >= ?', [t, t, weekStart(today)]);
+    const free = user.freeDays;
+    for (const start of [weekStart(today), addDays(weekStart(today), 7)]) {
+      await addPlan({ ...user, freeDays: free.filter((d) => !busy.has(addDays(start, d.weekday))) }, start, from);
+    }
+  }
+
+  async function workouts(where: string, params: Param[]): Promise<Workout[]> {
+    const rows = await db.all<Omit<Workout, 'exercises'>>(`SELECT id, date, place, focus, minutes, status, kind, moved_from AS movedFrom FROM planned_workouts WHERE deleted_at IS NULL AND ${where} ORDER BY date, kind = 'plan'`, params);
+    return Promise.all(rows.map(async (w) => ({
+      ...w, exercises: await db.all<PlanExercise>('SELECT exercise_id AS exerciseId, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds FROM planned_exercises WHERE planned_workout_id = ? AND deleted_at IS NULL ORDER BY position', [w.id]),
+    })));
+  }
+
+  async function getSession(id: string): Promise<Session | null> {
+    const [s] = await db.all<Omit<Session, 'items' | 'checkIn' | 'lightened'> & { lightened: number }>(`SELECT s.id, s.planned_workout_id AS workoutId, w.focus, w.kind, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, s.rest_until AS restUntil, s.rest_started AS restStarted, s.lightened, s.coach_note AS coachNote
+      FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id WHERE s.id = ? AND s.deleted_at IS NULL`, [id]);
+    if (!s) return null;
+    const items = await db.all<Omit<Item, 'logs'>>('SELECT id, exercise_id AS exerciseId, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds, status, target_weight_kg AS targetKg, reason FROM session_exercises WHERE session_id = ? ORDER BY position', [id]);
+    const logs = await db.all<SetLog & { item: string }>('SELECT l.session_exercise_id AS item, l.set_no AS setNo, l.weight_kg AS weightKg, l.reps, l.reps_left AS repsLeft, l.counted_by AS countedBy FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = ? ORDER BY l.set_no', [id]);
+    const [checkIn] = await db.all<CheckIn>('SELECT id, session_exercise_id AS itemId, noticed, value, usual, guess, answer FROM check_ins WHERE session_id = ?', [id]);
+    return { ...s, lightened: s.lightened === 1, checkIn: checkIn ?? null, items: items.map((i) => ({ ...i, logs: logs.filter((l) => l.item === i.id).map(({ item: _item, ...l }) => l) })) };
+  }
+
+  const activeSession = async (): Promise<string | null> =>
+    (await db.all<{ id: string }>('SELECT id FROM sessions WHERE ended_at IS NULL AND deleted_at IS NULL ORDER BY started_at DESC LIMIT 1'))[0]?.id ?? null;
+
+  // Earlier workouts with this exercise, newest first.
+  async function pastSessions(exerciseId: string, currentSession: string): Promise<PastSession[]> {
+    const rows = await db.all<{ id: string; plannedSets: number; repMin: number; status: PastSession['status']; lightened: number }>(`
+      SELECT e.id, e.sets AS plannedSets, e.rep_min AS repMin, e.status, s.lightened FROM session_exercises e JOIN sessions s ON s.id = e.session_id
+        JOIN planned_workouts w ON w.id = s.planned_workout_id
+      WHERE w.kind = 'plan' AND e.exercise_id = ? AND s.id != ? AND s.deleted_at IS NULL
+        AND (e.status IN ('pain','unsafe') OR EXISTS (SELECT 1 FROM set_logs l WHERE l.session_exercise_id = e.id))
+      ORDER BY s.started_at DESC LIMIT 12`, [exerciseId, currentSession]);
+    return Promise.all(rows.map(async ({ id, ...r }) => ({ ...r, lightened: r.lightened === 1, sets: await pastSets(id) })));
+  }
+  const pastSets = (itemId: string) => db.all<PastSet>('SELECT set_no AS setNo, weight_kg AS weightKg, reps, reps_left AS repsLeft, rest_seconds AS restSeconds FROM set_logs WHERE session_exercise_id = ? ORDER BY set_no', [itemId]);
+  const stepFor = (exerciseId: string, user: User) => (exercise(exerciseId).needs.includes('machine') ? user.steps.machine : user.steps.dumbbells);
+
+  // Looks for a hard day after each set. Asks at most once in a workout.
+  async function notice(sessionId: string) {
+    if ((await db.all('SELECT id FROM check_ins WHERE session_id = ?', [sessionId])).length) return;
+    const logs = await db.all<PastSet & { itemId: string; exerciseId: string }>(`
+      SELECT e.id AS itemId, e.exercise_id AS exerciseId, l.set_no AS setNo, l.weight_kg AS weightKg, l.reps, l.reps_left AS repsLeft, l.rest_seconds AS restSeconds
+      FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = ? ORDER BY e.position, l.set_no`, [sessionId]);
+    const past = new Map<string, PastSession[]>();
+    for (const { exerciseId } of logs) if (!past.has(exerciseId)) past.set(exerciseId, await pastSessions(exerciseId, sessionId));
+    const hard = hardDay(logs.map((set) => ({ set, past: past.get(set.exerciseId)! })));
+    if (!hard) return;
+    const answers = await db.all<{ answer: CheckInAnswer }>('SELECT answer FROM check_ins WHERE answer IS NOT NULL AND deleted_at IS NULL');
+    await insert('check_ins', { session_id: sessionId, session_exercise_id: logs.at(-1)!.itemId, ...hard, guess: likelyCause(answers.map((a) => a.answer)), created_at: now() });
+  }
+
+  // Makes what is left of the workout easier: fewer sets, longer rests and lighter weights.
+  async function lighten(sessionId: string, user: User) {
+    const s = (await getSession(sessionId))!;
+    for (const i of s.items.filter((x) => x.status === 'pending' && x.logs.length < x.sets)) {
+      const kg = i.logs.at(-1)?.weightKg ?? i.targetKg ?? (await pastSessions(i.exerciseId, sessionId)).find((p) => p.sets.length)?.sets.at(-1)?.weightKg ?? null;
+      const lighter = kg === null ? null : lighterWeight(kg, stepFor(i.exerciseId, user), user.units);
+      await db.run('UPDATE session_exercises SET sets = ?, rest_seconds = ?, target_weight_kg = ?, reason = ?, updated_at = ? WHERE id = ?',
+        [lightenSets(i.sets, i.logs.length), i.restSeconds + LIMITS.badDay.extraRestSeconds, lighter, 'Lighter today, because it is a hard day.', now(), i.id]);
+    }
+    await db.run('UPDATE sessions SET lightened = 1, updated_at = ? WHERE id = ?', [now(), sessionId]);
+  }
+
+  async function begin(workoutId: string): Promise<string> {
+    const user = await getUser();
+    if (!user || trainingAllowed(user.screening, user.urgent !== null) === 'locked') throw new Error('Training is paused until you have been medically checked.');
+    const open = await activeSession();
+    if (open) return open;
+    const [w] = await workouts('id = ?', [workoutId]);
+    if (!w) throw new Error('That workout is no longer in your plan.');
+    const id = uuid();
+    await insert('sessions', { id, planned_workout_id: workoutId, started_at: now() });
+    await emit({ type: 'workout.started', sessionId: id });
+    for (const [position, e] of w.exercises.entries()) {
+      // The weight and its reason are fixed when the workout starts, so they do not change halfway.
+      const next = exercise(e.exerciseId).usesWeight ? suggestWeight(await pastSessions(e.exerciseId, id), e, stepFor(e.exerciseId, user), user.units) : null;
+      await insert('session_exercises', { session_id: id, exercise_id: e.exerciseId, position, sets: next?.sets ?? e.sets, rep_min: next?.repMin ?? e.repMin, rep_max: next?.repMax ?? e.repMax, rest_seconds: e.restSeconds, status: 'pending', target_weight_kg: next?.weightKg ?? null, reason: next?.reason ?? null });
+    }
+    return id;
+  }
+
+  async function end(sessionId: string, reason: EndReason) {
+    const s = await getSession(sessionId);
+    if (!s || s.endedAt !== null) return;
+    const result = outcome(s.items.map((i) => ({ ...i, logged: i.logs.length })));
+    await db.run('UPDATE sessions SET ended_at = ?, end_reason = ?, rest_until = NULL, rest_started = NULL, updated_at = ? WHERE id = ?', [now(), reason, now(), sessionId]);
+    await emit({ type: 'workout.ended', sessionId, reason });
+    await db.run('UPDATE planned_workouts SET status = ?, updated_at = ? WHERE id = ?', [result === 'nothing' ? 'planned' : result, now(), s.workoutId]);
+    // A quick workout that never really began should not wait around as something left undone.
+    if (result === 'nothing' && (await workouts('id = ?', [s.workoutId]))[0]?.kind !== 'plan') await removeWorkout(s.workoutId);
+  }
+
+  async function stopItem(sessionId: string, itemId: string, status: Exclude<SessionItem['status'], 'pending'>) {
+    await db.run('UPDATE session_exercises SET status = ?, updated_at = ? WHERE id = ?', [status, now(), itemId]);
+    await db.run('UPDATE sessions SET rest_until = NULL, updated_at = ? WHERE id = ?', [now(), sessionId]);
+  }
+
+  const setting = async <T>(key: string): Promise<T | null> => {
+    const [row] = await db.all<{ value: string }>('SELECT value FROM settings WHERE key = ?', [key]);
+    return row ? JSON.parse(row.value) as T : null;
+  };
+  const putSetting = (key: string, value: unknown) => (value === null
+    ? db.run('DELETE FROM settings WHERE key = ?', [key])
+    : db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, JSON.stringify(value)]));
+
+  // Every set the user logged, with the day it was done. Voice-guided sets are left out: the app led them, but nobody counted.
+  async function allSets(): Promise<(DaySet & { exerciseId: string; sessionId: string })[]> {
+    const rows = await db.all<{ exerciseId: string; sessionId: string; at: number; kg: number | null; reps: number }>(`
+      SELECT e.exercise_id AS exerciseId, e.session_id AS sessionId, l.completed_at AS at, l.weight_kg AS kg, l.reps
+      FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id JOIN sessions s ON s.id = e.session_id JOIN planned_workouts w ON w.id = s.planned_workout_id
+      WHERE l.reps > 0 AND w.kind = 'plan' ORDER BY l.completed_at`);
+    return rows.map(({ at, ...r }) => ({ ...r, day: toDay(new Date(at)) }));
+  }
+
+  async function getFacts(today: Day): Promise<{ input: FactInput; facts: string[] }> {
+    const user = (await getUser())!, week = await workouts('date >= ? AND date <= ?', [weekStart(today), addDays(weekStart(today), 13)]);
+    const thisWeek = week.filter((w) => w.date <= addDays(weekStart(today), 6)), todays = thisWeek.filter((w) => w.date === today);
+    const planned = todays.find((w) => w.status === 'planned' && w.kind === 'plan'), next = week.find((w) => w.date > today && w.status === 'planned');
+    const done = thisWeek.filter((w) => w.status !== 'planned').length, resting = await modeOf(today) === 'tired';
+    const ids = await db.all<{ id: string }>('SELECT id FROM sessions WHERE ended_at IS NOT NULL AND deleted_at IS NULL ORDER BY started_at DESC LIMIT 3');
+    const sessions = (await Promise.all(ids.map((s) => getSession(s.id)))).filter((s) => s !== null);
+    const show = (kg: number) => `${showWeight(kg, user.units)} ${user.units}`;
+    const recent = sessions.map((s) => {
+      const sets = s.items.filter((i) => i.logs.length).map((i) => { const e = exercise(i.exerciseId), top = bestSet(i.logs.map((l) => ({ kg: l.weightKg, reps: l.reps })))!; return `${e.name} ${top.kg === null ? '' : `${show(top.kg)} × `}${top.reps}${e.measure === 'seconds' ? ' seconds' : ' reps'}`; });
+      return `${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}, ${FOCUS_NAMES[s.focus]}: ${sets.join(', ') || 'no sets'}${s.kind === 'plan' ? '' : ' (guided by voice, not measured)'}.${s.lightened ? ' It was a hard day.' : ''}`;
+    });
+    const weights: string[] = [];
+    if (planned && trainingAllowed(user.screening, false) === 'full') for (const e of planned.exercises.filter((x) => exercise(x.exerciseId).usesWeight)) {
+      const s = suggestWeight(await pastSessions(e.exerciseId, ''), e, stepFor(e.exerciseId, user), user.units);
+      if (s.weightKg !== null && s.reason) weights.push(`${exercise(e.exerciseId).name}, ${show(s.weightKg)}. ${s.reason}`);
+    }
+    const causes = (await db.all<{ answer: CheckInAnswer }>(`SELECT answer FROM check_ins WHERE answer IS NOT NULL AND answer != 'fine' ORDER BY created_at DESC LIMIT 3`)).map((c) => CAUSES.find((x) => x.id === c.answer)!.label);
+    const input: FactInput = {
+      goal: user.goal, experience: user.experience, units: user.units, injuries: user.injuries.map((x) => x.replace('_', ' ')), equipment: user.equipment, gentle: user.screening === 'see_doctor',
+      weekday: WEEKDAYS[weekday(today)], week: { done, planned: Math.max(done, thisWeek.filter((w) => w.kind === 'plan').length) },
+      today: await activeSession() ? 'A workout is open. Pick up where you left off.' : resting ? 'It is a rest day. Drink some water and get to bed early.'
+        : !planned && todays.some((w) => w.status !== 'planned') ? 'Today’s training is done. Rest, eat well and sleep.'
+          : planned ? `${FOCUS_NAMES[planned.focus]} is planned, about ${planned.minutes} minutes.` : 'No workout is planned. Enjoy the rest.',
+      next: next ? `${FOCUS_NAMES[next.focus]} on ${WEEKDAYS[weekday(next.date)]}` : null, recent, weights, causes,
+    };
+    return { input, facts: coachFacts(input) };
+  }
+
+  return {
+    getUser, getSession, activeSession,
+
+    remindersOn: async () => await setting<boolean>('reminders_on') === true,
+    setReminders: (on: boolean) => change(() => putSetting('reminders_on', on)),
+    voiceOn: async () => await setting<boolean>('voice_off') !== true,
+    setVoice: (on: boolean) => change(() => putSetting('voice_off', on ? null : true)),
+
+    // null: not asked yet. The device's own permission is separate, and asked for after this.
+    cameraOn: () => setting<boolean>('camera_on'),
+    setCamera: (on: boolean) => change(() => putSetting('camera_on', on)),
+
+    // Whether the user has read why the coach needs the microphone. The device's own answer is not enough: a browser says yes before asking.
+    micExplained: async () => await setting<boolean>('mic_explained') === true,
+    setMicExplained: () => change(() => putSetting('mic_explained', true)),
+
+    // What the Routine Agent knows about each training day. Desk days are left out: they follow work hours.
+    getUsualTimes: async (): Promise<(Usual & { weekday: number })[]> => {
+      const user = await getUser(), asked = user?.gymTime;
+      if (!asked) return [];
+      const all = await starts();
+      return user.freeDays.filter((d) => d.place !== 'office').map((d) => ({ weekday: d.weekday, ...usualTime(all, d.weekday, asked) }));
+    },
+    // Asks the agents which reminders the phone should hold now, and remembers them so the daily limit always holds.
+    planReminders: () => change(async (): Promise<{ at: number[]; message: Message | null }> => {
+      const c = await routineCheck();
+      if (!c) return { at: [], message: null };
+      const { commands, message } = coordinate({ type: 'routine.checked', ...c });
+      const at = commands.flatMap((x) => (x.type === 'schedule_reminders' ? x.at : []));
+      await putSetting('reminder_log', [...c.sent, ...at]);
+      return { at, message };
+    }),
+    // false when it would be one reminder too many, or there is nothing left to remind about.
+    snooze: (until: number) => change(async () => {
+      const c = await routineCheck();
+      if (!c || c.locked || !canSnooze(c, until)) return false;
+      await putSetting('snooze', until);
+      return true;
+    }),
+    // A tapped reminder opens the chat with its question, unless it no longer makes sense.
+    openReminder: () => change(async () => {
+      const c = await routineCheck();
+      if (!c || c.locked || c.startedToday || c.restingToday || !c.days.some((d) => d.date === toDay(new Date(c.now)))) return;
+      const { message } = await emit({ type: 'reminder.opened' });
+      if (message) await post({ role: 'coach', text: `${message.title}. ${message.text}`, source: 'template', action: message.action ?? null });
+    }),
+    // "I'm lazy", "I'm busy" or "I'm tired": saved with the Motivation Agent's answer.
+    giveMood: (mode: DayMode, text: string) => change(async (): Promise<ChatMessage[]> => {
+      const user = await getUser();
+      if (!user || trainingAllowed(user.screening, user.urgent !== null) === 'locked') throw new Error('Training is paused until you have been medically checked.');
+      const { message } = await emit({ type: 'mood.given', mode, style: user.coachStyle });
+      return [await post({ role: 'user', text, source: 'user', action: null }), await post({ role: 'coach', text: message!.text, source: 'template', action: message!.action ?? null })];
+    }),
+
+    // An offer to move a day the user keeps missing. null when there is nothing to suggest.
+    getOffer: async (today: Day): Promise<Offer | null> => {
+      const quietUntil = await setting<Day>('offer_after');
+      if (quietUntil && today < quietUntil) return null;
+      const list = await workouts('date >= ? AND date <= ?', [addDays(today, -21), addDays(today, 9)]);
+      const pauses = await db.all<{ a: number; b: number | null }>('SELECT created_at AS a, resolved_at AS b FROM safety_events WHERE deleted_at IS NULL');
+      const past = Array.from({ length: 21 }, (_, n) => addDays(today, -n - 1));
+      const excused = past.filter((d) => pauses.some((p) => d >= toDay(new Date(p.a)) && (p.b === null || d <= toDay(new Date(p.b)))));
+      const rests = await db.all<{ date: Day }>(`SELECT date FROM day_modes WHERE mode = 'tired' AND deleted_at IS NULL`);
+      return moveOffer(list.filter((w) => w.kind === 'plan'), list.filter((w) => w.kind !== 'plan' && w.status !== 'planned').map((w) => w.date), [...excused, ...rests.map((r) => r.date)], today);
+    },
+    answerOffer: (offer: Offer, move: boolean, today: Day) => change(async () => {
+      if (move) await db.run(`UPDATE planned_workouts SET date = ?, updated_at = ? WHERE id = ? AND status = 'planned'`, [offer.to, now(), offer.workoutId]);
+      await putSetting('offer_after', addDays(today, LIMITS.reminders.askAgainDays));
+    }),
+
+    aiAllowed: async () => (await db.all('SELECT id FROM consents WHERE revoked_at IS NULL AND deleted_at IS NULL AND provider = \'sarvam\'')).length > 0,
+    allowAi: (yes: boolean) => change(async () => {
+      await db.run('UPDATE consents SET revoked_at = ?, updated_at = ? WHERE revoked_at IS NULL', [now(), now()]);
+      if (yes) await insert('consents', { type: 'ai', provider: 'sarvam', granted_at: now() });
+    }),
+    getChat: async () => (await db.all<ChatMessage>('SELECT id, role, text, source, action FROM chat_messages ORDER BY created_at DESC, rowid DESC LIMIT 60')).reverse(),
+    addChat: (m: Omit<ChatMessage, 'id'>): Promise<ChatMessage> => change(() => post(m)),
+    clearChat: () => change(() => db.run('DELETE FROM chat_messages')),
+    // Planned workouts that have not started, with the exercises the rules would also allow in each place.
+    getChoices: async (today: Day) => {
+      const input = planInput((await getUser())!), { facts } = await getFacts(today);
+      const list = input.training === 'locked' ? [] : await ahead(today);
+      return { facts, workouts: list.map((w) => ({ ...w, input, slots: slotsFor(w, input) })).filter((w) => w.slots.some((s) => s.options.length > 1)) };
+    },
+    choiceFits: (w: PlannedWorkout & { input: PlanInput }, picks: string[]) => withChoices(w, picks, w.input) !== null,
+    // Checked again against today's answers, inside the same change that saves it. Returns how many workouts changed.
+    applyChoices: (changes: readonly PlanChange[], today: Day): Promise<number> => change(async () => {
+      const input = planInput((await getUser())!);
+      if (input.training === 'locked') return 0;
+      let done = 0;
+      for (const w of await ahead(today)) {
+        const next = changes.find((c) => c.id === w.id), better = next && withChoices(w, next.exercises, input);
+        if (!better) continue;
+        await db.run('UPDATE planned_exercises SET deleted_at = ?, updated_at = ? WHERE planned_workout_id = ? AND deleted_at IS NULL', [now(), now(), w.id]);
+        await addExercises(w.id, better);
+        done++;
+      }
+      return done;
+    }),
+    getSummaryFacts: async (id: string): Promise<string[]> => {
+      const s = (await getSession(id))!, { units } = (await getUser())!;
+      return [`Workout: ${FOCUS_NAMES[s.focus]}.${s.lightened ? ' It was a hard day, so the app made it lighter.' : ''}${s.kind === 'plan' ? '' : ' Guided by voice, not measured.'}`, ...s.items.map((i) => {
+        const e = exercise(i.exerciseId), sets = i.logs.map((l) => `${l.weightKg === null ? '' : `${showWeight(l.weightKg, units)} ${units} for `}${l.reps} ${e.measure === 'seconds' ? 'seconds' : 'reps'}`);
+        return `${e.name}: ${sets.join(', ') || 'not done'}.`;
+      })];
+    },
+    saveCoachNote: (id: string, note: string) => change(() => db.run('UPDATE sessions SET coach_note = ?, updated_at = ? WHERE id = ?', [note, now(), id])),
+    // What the coach knows. Only the list from coachFacts() is ever sent anywhere.
+    getFacts,
+
+    getProgress: async (today: Day) => {
+      const sets = await allSets(), from = addDays(weekStart(today), -7 * (PROGRESS_WEEKS - 1));
+      const plan = await workouts('date >= ? AND date <= ?', [from, today]);
+      // The exercise trained in the most workouts, with weights first.
+      const trained = new Map<string, Set<string>>();
+      for (const x of sets.filter((x) => x.day >= from && exercise(x.exerciseId).measure === 'reps')) trained.set(x.exerciseId, (trained.get(x.exerciseId) ?? new Set()).add(x.sessionId));
+      const main = [...trained].sort((a, b) => Number(exercise(b[0]).usesWeight) - Number(exercise(a[0]).usesWeight) || b[1].size - a[1].size)[0]?.[0] ?? null;
+      const records = [...new Set(sets.map((x) => x.exerciseId))].filter((id) => exercise(id).usesWeight || exercise(id).measure === 'reps')
+        .map((id) => bestSet(sets.filter((x) => x.exerciseId === id))!).sort((a, b) => (b.kg ?? 0) - (a.kg ?? 0) || b.reps - a.reps);
+      const done = plan.filter((w) => w.status !== 'planned').length;
+      return {
+        main, bests: main ? weeklyBests(sets.filter((x) => x.exerciseId === main), today) : [], records, done,
+        planned: Math.max(done, plan.filter((w) => w.kind === 'plan' && (w.date < today || w.status !== 'planned')).length),
+        weeks: plan.length ? Array.from({ length: PROGRESS_WEEKS }, (_, n) => addDays(from, 7 * n)).filter((w) => w >= weekStart(plan[0].date) && w <= today).length : 1,
+      };
+    },
+    getMetrics: (type: MetricId) => db.all<Metric>('SELECT id, date, value FROM body_metrics WHERE type = ? ORDER BY date', [type]),
+    saveMetric: (type: MetricId, value: number, date: Day) => change(async () => {
+      if (!metricOk(type, value)) throw new Error('That number does not look right.');
+      await db.run('DELETE FROM body_metrics WHERE type = ? AND date = ?', [type, date]);
+      await insert('body_metrics', { type, value, date });
+    }),
+    deleteMetric: (id: string) => change(() => db.run('DELETE FROM body_metrics WHERE id = ?', [id])),
+    lastPhotoDay: async () => (await db.all<{ date: Day | null }>('SELECT MAX(date) AS date FROM progress_photos'))[0].date,
+    getPhotos: (pose: Pose) => db.all<Photo>('SELECT id, date, pose, image FROM progress_photos WHERE pose = ? ORDER BY date, rowid', [pose]),
+    addPhoto: (pose: Pose, image: string, date: Day) => change(() => insert('progress_photos', { pose, image, date })),
+    deletePhoto: (id: string) => change(() => db.run('DELETE FROM progress_photos WHERE id = ?', [id])),
+
+    // Everything the user has not deleted, in a form they can keep or take elsewhere.
+    exportAll: async (): Promise<string> => {
+      const out: Record<string, unknown> = { exportedAt: new Date(now()).toISOString() };
+      for (const table of [...TABLES].reverse()) out[table] = await db.all(`SELECT * FROM ${table}${table === 'settings' ? '' : ' WHERE deleted_at IS NULL'}`);
+      return JSON.stringify(out, null, 2);
+    },
+
+    saveAnswers: (a: Answers, today: Day) => change(async () => {
+      const result = screen(a.screening);
+      if (!result) throw new Error('Every health question needs an answer.');
+      if (!isTime(a.gymTime)) throw new Error('That time does not look right.');
+      const [old] = await db.all<{ theme: Theme; units: string; dumbbell_step: number | null; machine_step: number | null }>('SELECT theme, units, dumbbell_step, machine_step FROM profiles WHERE deleted_at IS NULL');
+      for (const table of ['profiles', 'health_screenings', 'injuries', 'equipment', 'availability']) await clear(table);
+      await insert('profiles', { name: a.name, birth_year: a.birthYear, height_cm: a.heightCm, weight_kg: a.weightKg, units: a.units, goal: a.goal, experience: a.experience, coach_style: a.coachStyle, work_start: a.workStart, work_end: a.workEnd, gym_time: a.gymTime, theme: old?.theme ?? 'dark', dumbbell_step: old?.units === a.units ? old.dumbbell_step : null, machine_step: old?.units === a.units ? old.machine_step : null });
+      await insert('health_screenings', { answers: JSON.stringify(a.screening), result, rules_version: RULES_VERSION, created_at: now() });
+      for (const body_area of a.injuries) await insert('injuries', { body_area });
+      for (const type of a.equipment) await insert('equipment', { type });
+      for (const d of a.freeDays) await insert('availability', { ...d });
+      await replan(today);
+    }),
+
+    // The user says a doctor has approved exercise.
+    doctorCleared: (today: Day) => change(async () => {
+      await db.run(`UPDATE health_screenings SET result = 'cleared', updated_at = ? WHERE deleted_at IS NULL AND result = 'see_doctor'`, [now()]);
+      await replan(today);
+    }),
+    setPreference: (key: 'theme' | 'coach_style' | 'units' | 'gym_time' | 'dumbbell_step' | 'machine_step', value: string | number) => change(async () => {
+      if (typeof value === 'number' && !(value > 0 && value <= 50)) throw new Error('That weight step does not look right.');
+      if (key === 'gym_time' && !isTime(value)) throw new Error('That time does not look right.');
+      // Steps are in the user's units, so a new unit goes back to its usual steps.
+      const reset = key === 'units' && value !== (await getUser())?.units ? ', dumbbell_step = NULL, machine_step = NULL' : '';
+      await db.run(`UPDATE profiles SET ${key} = ?${reset}, updated_at = ? WHERE deleted_at IS NULL`, [value, now()]);
+    }),
+
+    // Makes a short workout and opens it straight away. The planned one stays available.
+    startQuick: (mode: DayMode, today: Day) => change(async () => {
+      const user = await getUser(), open = await activeSession();
+      if (!user) throw new Error('Set up your profile first.');
+      if (open) return open;
+      const [plan] = await db.all<{ id: string }>('SELECT id FROM plans WHERE week_start = ? AND deleted_at IS NULL', [weekStart(today)]);
+      const id = await addWorkout(plan.id, quickWorkout(mode, today, { ...user, training: trainingAllowed(user.screening, user.urgent !== null) }), mode);
+      // A light stretch still means a rest day from the plan.
+      if (mode === 'tired') await rest(today); else await setMode(today, mode);
+      return begin(id);
+    }),
+    // Too tired or unwell: moves what was planned today, without asking for anything.
+    restToday: (today: Day) => change(() => rest(today)),
+    undoRest: (today: Day) => change(async () => {
+      await db.run(`UPDATE planned_workouts SET date = moved_from, moved_from = NULL, updated_at = ? WHERE moved_from = ? AND status = 'planned' AND deleted_at IS NULL`, [now(), today]);
+      await setMode(today, null);
+    }),
+    getDay: async (day: Day): Promise<DayState> => ({
+      mode: await modeOf(day),
+      movedTo: (await db.all<{ date: string }>(`SELECT date FROM planned_workouts WHERE moved_from = ? AND status = 'planned' AND deleted_at IS NULL LIMIT 1`, [day]))[0]?.date ?? null,
+    }),
+
+    ensurePlans: (today: Day) => change(() => fillPlans(today)),
+    getWeek: (start: Day) => workouts('date >= ? AND date <= ?', [start, addDays(start, 6)]),
+    getWorkout: async (id: string) => (await workouts('id = ?', [id]))[0] ?? null,
+
+    // Only one workout can be open at a time, so this returns the open one if there is one.
+    // today is given when a later workout is started early, so it counts for the day it was really done.
+    startSession: (workoutId: string, today?: Day) => change(async () => {
+      if (today && !await activeSession()) await db.run(`UPDATE planned_workouts SET date = ?, updated_at = ? WHERE id = ? AND status = 'planned' AND date > ?`, [today, now(), workoutId, today]);
+      return begin(workoutId);
+    }),
+    // Takes back the newest set, so a slip of the finger can be corrected.
+    removeLastSet: (sessionId: string) => change(async () => {
+      const [last] = await db.all<{ id: string; setNo: number; exerciseId: string }>(`SELECT l.id, l.set_no AS setNo, e.exercise_id AS exerciseId
+        FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id JOIN sessions s ON s.id = e.session_id
+        WHERE e.session_id = ? AND s.ended_at IS NULL AND e.status = 'pending' ORDER BY l.completed_at DESC, l.rowid DESC LIMIT 1`, [sessionId]);
+      if (!last) return;
+      await db.run('DELETE FROM set_logs WHERE id = ?', [last.id]);
+      await db.run('UPDATE sessions SET rest_until = NULL, updated_at = ? WHERE id = ?', [now(), sessionId]);
+      await emit({ type: 'set.removed', sessionId, exerciseId: last.exerciseId, setNo: last.setNo });
+    }),
+
+    // restSeconds: the rest the user really took before this set.
+    logSet: (sessionId: string, item: Item, log: SetLog, restSeconds: number | null) => change(async () => {
+      if (!Number.isInteger(log.reps) || log.reps < 0 || log.reps > 9999) throw new Error('That number does not look right.');
+      if (log.weightKg !== null && !(log.weightKg >= 0 && log.weightKg <= 1000)) throw new Error('That weight does not look right.');
+      const t = now();
+      await insert('set_logs', { session_exercise_id: item.id, set_no: log.setNo, weight_kg: log.weightKg, reps: log.reps, reps_left: log.repsLeft, rest_seconds: restSeconds, completed_at: t, counted_by: log.countedBy ?? 'user',
+        weight_by: log.seen?.weightBy ?? null, weight_confidence: log.seen?.confidence ?? null, count_sure: log.seen?.countSure == null ? null : Number(log.seen.countSure), rep_seconds: log.seen?.repSeconds.length ? JSON.stringify(log.seen.repSeconds) : null });
+      await db.run('UPDATE sessions SET rest_started = ?, rest_until = ?, updated_at = ? WHERE id = ?', [t, t + item.restSeconds * 1000, t, sessionId]);
+      await emit({ type: 'set.logged', sessionId, exerciseId: item.exerciseId, setNo: log.setNo, weightKg: log.weightKg, reps: log.reps });
+      const s = (await getSession(sessionId))!;
+      // After the last set there is nothing left to make lighter.
+      if (s.kind === 'plan' && nextStep(s.items.map((i) => ({ ...i, logged: i.logs.length })))) await notice(sessionId);
+    }),
+    // Only the user's own answer is ever saved as the cause.
+    answerCheckIn: (sessionId: string, answer: CheckInAnswer) => change(async () => {
+      const [c] = await db.all<{ id: string; item: string }>('SELECT id, session_exercise_id AS item FROM check_ins WHERE session_id = ? AND answer IS NULL', [sessionId]);
+      if (!c) return;
+      await db.run('UPDATE check_ins SET answer = ?, updated_at = ? WHERE id = ?', [answer, now(), c.id]);
+      if (answer === 'pain') await db.run(`UPDATE session_exercises SET status = 'pain', updated_at = ? WHERE id = ?`, [now(), c.item]);
+      if (answer !== 'fine') await lighten(sessionId, (await getUser())!);
+    }),
+    endRest: (sessionId: string) => change(() => db.run('UPDATE sessions SET rest_until = NULL, updated_at = ? WHERE id = ?', [now(), sessionId])),
+    skipExercise: (sessionId: string, itemId: string) => change(() => stopItem(sessionId, itemId, 'skipped')),
+    endSession: (sessionId: string, reason: 'finished' | 'ended_early') => change(() => end(sessionId, reason)),
+
+    // Carries out exactly what the Safety Agent decides. An urgent symptom ends the workout and pauses training until the user says they were checked.
+    reportSafety: (reason: StopReason, sessionId: string | null = null, itemId: string | null = null) => change(async () => {
+      const { commands } = await emit({ type: 'safety.reported', sessionId, itemId, reason });
+      for (const c of commands) {
+        if (c.type === 'stop_exercise') await stopItem(c.sessionId, c.itemId, c.status);
+        else if (c.type === 'pause_training') {
+          await insert('safety_events', { session_id: c.sessionId, symptom: c.symptom, action_taken: onStop(c.symptom).title, created_at: now() });
+          if (c.sessionId) await end(c.sessionId, c.symptom);
+        }
+      }
+    }),
+    resolveUrgent: () => change(async () => {
+      await db.run('UPDATE safety_events SET resolved_at = ?, updated_at = ? WHERE resolved_at IS NULL', [now(), now()]);
+      await emit({ type: 'safety.cleared' });
+    }),
+
+    // Finished workouts, newest first.
+    getHistory: async (): Promise<PastWorkout[]> => (await db.all<Omit<PastWorkout, 'day' | 'minutes'> & { endedAt: number }>(`
+      SELECT s.id, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, w.focus, w.kind,
+        (SELECT COUNT(*) FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = s.id) AS sets
+      FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id WHERE s.ended_at IS NOT NULL AND s.deleted_at IS NULL ORDER BY s.started_at DESC`))
+      .filter((s) => s.sets > 0 || SYMPTOMS.some((x) => x.id === s.endReason))
+      .map(({ endedAt, ...s }) => ({ ...s, day: toDay(new Date(s.startedAt)), minutes: Math.max(1, Math.round((endedAt - s.startedAt) / 60000)) })),
+    // What the user said on hard days. Their own words only, never a guess.
+    getAnswers: async (): Promise<Answer[]> => (await db.all<{ id: string; at: number; answer: Answer['answer'] }>(`SELECT id, created_at AS at, answer FROM check_ins WHERE answer IS NOT NULL AND answer != 'fine' AND deleted_at IS NULL ORDER BY created_at DESC`))
+      .map(({ at, ...a }) => ({ ...a, day: toDay(new Date(at)) })),
+
+    // Each set of this exercise from the most recent earlier workout.
+    lastTime: (exerciseId: string, currentSession: string) => db.all<LastTime>(`
+      SELECT l.weight_kg AS weightKg, l.reps FROM set_logs l WHERE l.session_exercise_id = (
+        SELECT e.id FROM session_exercises e JOIN sessions s ON s.id = e.session_id JOIN planned_workouts w ON w.id = s.planned_workout_id
+        WHERE w.kind = 'plan' AND e.exercise_id = ? AND s.id != ? AND s.deleted_at IS NULL AND EXISTS (SELECT 1 FROM set_logs x WHERE x.session_exercise_id = e.id)
+        ORDER BY s.started_at DESC LIMIT 1) ORDER BY l.set_no`, [exerciseId, currentSession]),
+
+    // The heaviest set of the weighted exercise the user has trained most.
+    getBest: async () => (await db.all<{ exerciseId: string; weightKg: number }>(`
+      SELECT e.exercise_id AS exerciseId, MAX(l.weight_kg) AS weightKg FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id
+      WHERE l.weight_kg > 0 AND l.reps > 0 GROUP BY e.exercise_id ORDER BY COUNT(DISTINCT e.session_id) DESC, MAX(l.completed_at) DESC LIMIT 1`))[0] ?? null,
+
+    // Really removes the rows, unlike the soft deletes used for syncing.
+    deleteEverything: async () => {
+      await change(async () => { for (const table of TABLES) await db.run(`DELETE FROM ${table}`); });
+      await db.exec('VACUUM');
+    },
+  };
+}
+export type Repo = Awaited<ReturnType<typeof openRepo>>;

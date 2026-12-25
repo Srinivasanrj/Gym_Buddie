@@ -1,39 +1,22 @@
 {
-  "name": "gym-coach",
-  "version": "1.0.0",
-  "main": "index.ts",
-  "dependencies": {
-    "@react-native-async-storage/async-storage": "2.2.0",
-    "expo": "~58.1.5",
-    "expo-dev-client": "~58.0.23",
-    "expo-keep-awake": "~58.0.4",
-    "expo-speech": "~58.0.4",
-    "expo-status-bar": "~58.0.6",
-    "expo-system-ui": "~58.0.7",
-    "react": "19.3.0",
-    "react-dom": "19.3.0",
-    "react-native": "0.88.2",
-    "react-native-pose-detection": "^0.2.2",
-    "react-native-safe-area-context": "~5.11.1",
-    "react-native-web": "^0.21.4"
+  "name": "coachmate",
+  "private": true,
+  "version": "0.1.0",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "web": "npm run web -w mobile",
+    "start": "npm start -w mobile",
+    "coach": "npm start -w @coachmate/server",
+    "usage": "npm run usage -w @coachmate/server",
+    "test": "node --test \"packages/*/test/*.test.ts\" \"apps/*/test/*.test.ts\"",
+    "typecheck": "tsc --noEmit -p apps/mobile && tsc --noEmit -p apps/server && tsc --noEmit -p packages",
+    "lint": "npm run lint -w mobile"
   },
   "devDependencies": {
-    "@mediapipe/tasks-vision": "1.5.0",
     "@types/node": "^26.6.12",
-    "@types/react": "~19.3.0",
-    "eslint": "^9.0.0",
-    "eslint-config-expo": "~58.0.4",
     "typescript": "~6.0.3"
-  },
-  "scripts": {
-    "start": "expo start",
-    "android": "expo run:android",
-    "ios": "expo run:ios",
-    "web": "expo start --web",
-    "test": "node --test \"test/*.test.ts\"",
-    "typecheck": "tsc --noEmit",
-    "build:web": "expo export --platform web",
-    "lint": "expo lint"
-  },
-  "private": true
+  }
 }

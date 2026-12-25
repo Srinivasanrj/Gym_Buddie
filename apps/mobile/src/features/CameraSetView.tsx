@@ -1,0 +1,117 @@
+import { CameraSet, COUNTED, EXERCISES, FrameClock, setDone } from '@coachmate/pose';
+import { exercise } from '@coachmate/exercises';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { AppState, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { batteryLeft } from '../platform/battery';
+import { hush, say } from '../platform/voice';
+import { PoseView, type Facing } from '../platform/PoseView';
+import { useUser } from '../state';
+import { HowTo } from '../ui/HowTo';
+import { Button, Sheet, T } from '../ui/components';
+import { PlayerBar, type BarProps } from './PlayerBar';
+
+type Props = { exerciseId: string; title: string; aim: string; bar: BarProps; sheet: ReactNode; problem: string | null; onSave: (reps: number, sure: boolean, repSeconds: number[]) => void; onManual: (reps: number | null, why?: string) => void; onWeight?: () => void };
+
+let voice = true; // the user's own setting, read again for every set
+
+const LOW = 0.15;
+let agreedAt = 1; // the battery level at which the user last chose the camera anyway. Asks again 5% lower.
+
+// The camera counts one set. The set is saved by itself when it is over.
+export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onSave, onManual, onWeight }: Props) {
+  const { repo } = useUser(), inset = useSafeAreaInsets();
+  const counted = COUNTED[exerciseId]!;
+  const [set] = useState(() => new CameraSet(counted, (text) => { if (voice) say(text); }));
+  const [clock] = useState(() => new FrameClock());
+  const [view, setView] = useState(set.view), [end, setEnd] = useState(set.end);
+  const [open, setOpen] = useState(false); // the camera and the engine have started
+  const [facing, setFacing] = useState<Facing>('front');
+  const [front, setFront] = useState(AppState.currentState !== 'background'); // never runs behind another app
+  const [battery, setBattery] = useState<number | null | undefined>(undefined); // undefined while reading, null: fine
+  const active = front && !sheet && !end && battery === null, saved = useRef(false);
+  const [agreed, setAgreed] = useState(false), saving = !!end && end.reps > 0 && (end.sure || agreed);
+
+  useEffect(() => { batteryLeft().then((left) => setBattery(left !== null && left <= LOW && left <= agreedAt - 0.05 ? left : null), () => setBattery(null)); }, []);
+  useEffect(() => { repo.voiceOn().then((on) => { voice = on; }, () => {}); return hush; }, [repo]);
+  useEffect(() => { const sub = AppState.addEventListener('change', (s) => setFront(s === 'active')); return () => sub.remove(); }, []);
+  useEffect(() => { if (!active) { set.pause(); if (open) hush(); } }, [active, open, set]); // before it opens, the weight may still be being said
+  useEffect(() => {
+    if (!active || !open) return;
+    const started = Date.now() / 1000;
+    const timer = setInterval(() => { set.tick(clock.now() ?? Date.now() / 1000 - started); setView(set.view); setEnd(set.end); }, 100);
+    return () => clearInterval(timer);
+  }, [active, open, set, clock]);
+  useEffect(() => { if (end?.sure && end.reps && !saved.current) { saved.current = true; if (voice) say(setDone(end.reps)); onSave(end.reps, true, set.repSeconds); } });
+
+  const done = () => { if (!set.view.reps) { onManual(null); return; } set.finish(); setEnd(set.end); };
+  const ask = end && !end.sure && !agreed && (
+    <>
+      <T size="title" live>I counted {end.reps}. Is that right?</T>
+      <T>I may have missed part of the set.</T>
+      <Button big kind="primary" title="Yes" onPress={() => { setAgreed(true); onSave(end.reps, false, set.repSeconds); }} />
+      <Button big title="Change" onPress={() => onManual(end.reps)} />
+    </>
+  );
+  const low = typeof battery === 'number' && (
+    <>
+      <T size="title" live>Battery at {Math.round(battery * 100)}%. Use the camera?</T>
+      <T>The camera uses a lot of power.</T>
+      <Button big kind="primary" title="Use the camera" onPress={() => { agreedAt = battery; setBattery(null); }} />
+      <Button small title="I’ll count myself" onPress={() => onManual(null)} />
+    </>
+  );
+  const over = sheet || low || ask;
+  return (
+    <View style={{ flex: 1, backgroundColor: '#000000' }}>
+      <View style={{ flex: 1 }} aria-hidden={!!over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'}>
+        <View style={{ flex: 1, overflow: 'hidden' }}>
+        <PoseView active={active} facing={facing} onEngine={() => setOpen(true)} onProblem={(why) => { if (set.view.reps) set.pause(); onManual(set.view.reps || null, why); }}
+          onFrame={(landmarks, aspect, t, ms, people) => { clock.seen(t); set.frame(landmarks, aspect, t, people, ms); }} />
+        <View pointerEvents="none" style={{ position: 'absolute', top: inset.top + 84, left: 16, right: 116, alignItems: 'center', gap: 10 }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 20 }}>
+            <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: active ? '#FF453A' : '#8E8E93' }} />
+            <T size="small" color="#FFFFFF">{active ? 'Camera on. Not recording' : 'Camera off'}</T>
+          </View>
+          <View style={{ backgroundColor: '#000B', paddingHorizontal: 28, paddingVertical: 10, borderRadius: 28, alignItems: 'center' }}>
+            <T size="huge" color="#DDF35B">{String(view.reps)}</T>
+            <T bold color="#FFFFFF" live style={{ textAlign: 'center' }}>{open ? view.message : 'Getting the camera ready…'}</T>
+          </View>
+        </View>
+        <View style={{ position: 'absolute', top: inset.top + 84, right: inset.right + 16 }}><HowTo exerciseId={exerciseId} size={88} /></View>
+        </View>
+        <PlayerBar {...bar} onDark />
+        <View style={{ alignItems: 'center' }}>
+          <View style={{ width: '100%', maxWidth: 640, padding: 16, paddingBottom: inset.bottom + 14, gap: 8 }}>
+            <T bold color="#FFFFFF">{title}</T>
+            <T color="#FFFFFF">{aim}</T>
+            {view.phase === 'place' && <T color="#FFFFFF">{EXERCISES[counted].tip}</T>}
+            {problem && <T live bold color="#FFFFFF">{problem}</T>}
+            {saving ? <Button big kind="primary" title="Save set" onPress={() => onSave(end.reps, end.sure, set.repSeconds)} /> : view.reps > 0 && <Button big kind="primary" title="Set done" onPress={done} />}
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8 }}>
+              {!view.reps && <Button small title="Count myself" onPress={done} />}
+              <Button small title="Turn camera" onPress={() => setFacing(facing === 'front' ? 'back' : 'front')} />
+              {onWeight && !view.reps && <Button small title="Change weight" onPress={onWeight} />}
+            </View>
+          </View>
+        </View>
+      </View>
+      {over && <Sheet>{over}</Sheet>}
+    </View>
+  );
+}
+
+// Shown once, before the browser or phone asks its own question.
+export function CameraIntro({ exerciseId, problem, onUse, onManual }: { exerciseId: string; problem: string | null; onUse: () => void; onManual: () => void }) {
+  return (
+    <>
+      <T size="title">Shall the camera count your reps?</T>
+      <T>Put it 2 to 3 metres away. {EXERCISES[COUNTED[exerciseId]!].tip} I count and save each set for you{exercise(exerciseId).usesWeight ? ', and read the number on your dumbbell' : ''}.</T>
+      <T>The camera is on only during a set. Nothing is recorded, and no picture leaves this device. Make sure nobody else is in the picture, and follow your gym’s camera rules.</T>
+      <T>It can miscount, and it does not prevent injuries.</T>
+      {problem && <T live bold>{problem}</T>}
+      <Button big kind="primary" title="Use the camera" onPress={onUse} />
+      <Button small title="I’ll count myself" onPress={onManual} />
+    </>
+  );
+}
