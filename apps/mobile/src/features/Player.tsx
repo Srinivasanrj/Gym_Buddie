@@ -1,7 +1,7 @@
 import { coordinate, type Message } from '@coachmate/agents';
 import { exercise } from '@coachmate/exercises';
 import { CAMERA_PHRASES } from '@coachmate/pose';
-import { GUIDE_PHRASES, nextStep, SYMPTOMS, type StopReason } from '@coachmate/rules';
+import { GUIDE_PHRASES, itemDone, nextStep, SYMPTOMS, type StopReason } from '@coachmate/rules';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -141,6 +141,7 @@ export function Player({ session, refresh }: { session: Session; refresh: () => 
   return (
     <SetForm key={`${item.id}-${step.setNumber}`} session={session} item={item} setNumber={step.setNumber} position={`Exercise ${step.index + 1} of ${session.items.length}`}
       fix={fix?.key === `${item.id}-${step.setNumber}` ? fix.log : null} bar={bar} onSkip={skip} sheet={sheetView} problem={problem}
+      others={session.items.filter((i) => i.id !== item.id && !itemDone({ ...i, logged: i.logs.length }))} onSwitch={(id) => act(() => repo.doNow(session.id, id))}
       onLog={(log) => act(async () => { await repo.logSet(session.id, item, log, restTaken); setRestTaken(null); })} />
   );
 }

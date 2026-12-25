@@ -23,11 +23,11 @@ The app is being rebuilt around agents, one phase at a time.
 - **Voice-guided short workouts:** 10 minutes at home, 3 at a desk, or a light stretch. One tap, then hands-free. The voice sets the pace and does not see the user, so these sets never change records or weights
 - Progress, records, history, routine, photos, measurements, data download and deletion, all stored on the device
 
-Not built yet: noticing arrival at the gym by location, noticing by itself which exercise you do (it follows the plan),
+Not built yet: noticing arrival at the gym by location,
 the full Condition, Progress and Rest Agents (5), accounts and sync (before 6), reels (6).
 The web version cannot send reminders.
 
-Not tested yet: camera counting with real people, weight reading with real dumbbells, a real phone (camera, reminders, microphone and voice), and Sarvam itself: chat, plans, summaries and voice have only met a stand-in.
+Not tested yet: the camera in a real gym, weight reading with real dumbbells, a real phone (camera, reminders, microphone and voice), and Sarvam itself: chat, plans, summaries and voice have only met a stand-in.
 The voice still needs a test in a noisy gym in English, Tamil, Hindi and mixed speech, and a native speaker should check the Hindi and Tamil emergency words in `packages/rules/src/chat.ts`.
 
 ## Run it
@@ -71,7 +71,7 @@ but a name said aloud cannot be taken out before Sarvam hears it. Counting, weig
 
 ### The camera
 
-In a workout, the camera counts goblet squats, bodyweight squats, push-ups and bicep curls (both arms together). It checks where you stand, counts aloud, notices when
+In a workout, the camera counts goblet squats, bodyweight squats, push-ups, bicep curls, dumbbell shoulder presses, reverse lunges and one-arm dumbbell rows. It checks where you stand, counts aloud, notices when
 the set is over and saves it. If it could not see the whole set, it asks. On a slow or hot device it warns and asks too, and at 15% battery it asks before starting.
 You can always count by hand or use **Fix last set**.
 It only runs during a set. Nothing is recorded, and no picture leaves the device.
@@ -81,6 +81,22 @@ Bodies are found on the device by MediaPipe: in the browser from the app's own a
 browser and `apps/mobile/plugins/no-usage-reports.js` for Android. The first script runs by itself before `npm run web`.
 Browsers only allow the camera on `localhost` or an `https` address.
 
+**Exercise model.** A small network (94,000 numbers, 96 KB, about 3 ms a look on a computer) looks at the last 3 seconds of body positions and says which exercise it sees. It runs on the device.
+It knows squat, push-up, shoulder press, lunge, dumbbell row, bicep curl, sit-up, triceps extension, side raise and jumping jack. It needs about 4 seconds and 3 equal answers.
+If you do another exercise from today's workout, it asks once whether to switch. If you start without waiting, the reps before that still count.
+It does not know gym machines, bench press, deadlifts, planks or the other exercises in the app, and may give them a wrong name. No open dataset covers those. The plan stays in charge.
+
+Measured on 3 workouts that were not used for training (MM-Fit; see `training/README.md`):
+
+| | Result |
+| --- | --- |
+| Exercise recognised | 90 of 90 sets, no wrong names |
+| False names while resting | 0 in 92 minutes |
+| From real video of one of them, with the app's own body tracker | 30 of 30 sets recognised. 180 of 180 reps counted during 18 sets, and 1 extra rep after 3 of the sets, while getting up or putting weights down |
+
+These people trained in one room with one camera. A real gym, with other people, machines and other angles, will be worse. It has not been tested there.
+On the 15 to 18 workouts used for choosing the counting rules, push-ups were the weakest: from the front 17 of 559 reps were wrong.
+
 **Reading the weight.** Before the first set, hold the number on the dumbbell inside the box. At least 4 pictures must agree.
 A clear number with "kg" or "lb" is used at once and said aloud. The app asks "Is this 25 kg?" when there is no unit, when the number is easily
 mistaken (25 for 2.5, 6 for 9), or when it is far from the expected weight. After 12 seconds without a number it offers the expected weight instead.
@@ -89,10 +105,10 @@ It reads one dumbbell. It does not add up plates on a bar.
 The browser reads with PaddleOCR's models on ONNX Runtime, from the app's own address. iPhones use Apple's reader and Android uses ML Kit, both on the phone;
 these need a new development build. Each set stores who chose the weight, how sure the reading was, whether the whole set was seen, and the seconds for each rep.
 
-**The accuracy is not known yet.** Counting has only been tested with simulated movement, and weight reading only with drawn dumbbells.
+**The accuracy in a real gym is not known yet.** Weight reading has only been tested with drawn dumbbells.
 Of 52 clear drawings 45 were read fully, and none was read wrong without a question. Of 52 hard ones (small, blurred or tilted) only 13 were read fully, and 1 was read wrong
 without a question. That is for single pictures; the app needs 4 that agree. To measure it, open Profile,
-Settings, **Test the camera**. Choose squats, push-ups, curls or reading weights. It works live, with gym videos for counting and with photos for weights, and compares the result with yours. It passes with 15 or more
+Settings, **Test the camera**. Choose which exercise, one of the six counted movements, or reading weights. It works live, with gym videos for exercises and with photos for weights, and compares the result with yours. It passes with 15 or more
 pictures a second, the body fully visible 90% of the time, and at most 1 rep miscounted. The test is in development
 builds, and in web builds made with `EXPO_PUBLIC_CAMERA_TEST=1`.
 
@@ -116,7 +132,8 @@ npm run lint
 | `packages/rules` | Safety, planning, weights, usual gym time, voice cues, Bad Day Detection and coach wording. Fixed, tested rules with no AI |
 | `packages/exercises` | The 30 exercises |
 | `packages/config` | App name and limits |
-| `packages/pose` | Rep counting, the position check, camera sets and the camera test |
+| `packages/pose` | Exercise recognition, rep counting, the position check, camera sets and the camera test |
+| `training` | How the exercise model was trained. The data is not included |
 
 ## Hosting the web version
 

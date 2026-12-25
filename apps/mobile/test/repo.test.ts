@@ -132,6 +132,19 @@ test('changing answers during a workout keeps that workout', async () => {
   assert.equal(week.length, 1);
   assert.equal(week[0].id, (await repo.getSession(id))!.workoutId);
 });
+test('another exercise of the workout can be done now, and nothing else changes', async () => {
+  const { repo } = await setup();
+  const id = await repo.startSession((await repo.getWeek(MON))[0].id), before = (await repo.getSession(id))!.items;
+  await repo.logSet(id, before[0], log(1), null);
+  await repo.doNow(id, before[2].id);
+  const after = (await repo.getSession(id))!.items;
+  assert.deepEqual(after.map((i) => i.id), [before[2], before[0], before[1], ...before.slice(3)].map((i) => i.id));
+  assert.equal(after[1].logs.length, 1);
+  assert.deepEqual(after.map((i) => i.targetKg).sort(), before.map((i) => i.targetKg).sort());
+  await repo.skipExercise(id, before[1].id);
+  await assert.rejects(repo.doNow(id, before[1].id), /not left/);
+  await assert.rejects(repo.doNow(id, 'nothing'), /not left/);
+});
 test('last time shows the previous workout, not this one', async () => {
   const { repo, clock } = await setup();
   const a = (await repo.getWeek(MON))[0], b = (await repo.getWeek(addDays(MON, 7)))[0];

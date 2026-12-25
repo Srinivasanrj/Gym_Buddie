@@ -15,6 +15,7 @@ const SAY = {
   STILL: 'Hold still in your start position.',
   TALL: 'Stand tall. If you are, the camera is tilted, so level it.',
 };
+export const MOVING = [SAY.STILL, SAY.TALL]; // also said in the middle of a rep
 export const MESSAGES = Object.values(SAY);
 
 export class PositionCheck {
@@ -50,10 +51,10 @@ export class PositionCheck {
     if (ex.view === 'front' && shoulders.y - torso * 1.1 < 0.02) return SAY.ABOVE;
     if (Math.max(right - left, bottom - top) < (ex.joints.includes('ankle') ? 0.4 : 0.2)) return SAY.CLOSER;
     const width = Math.hypot(pose.l.shoulder.x - pose.r.shoulder.x, pose.l.shoulder.y - pose.r.shoulder.y) / torso;
-    if (ex.view === 'side' && width > SIDE_MAX) return SAY.SIDE_ON;
+    if (ex.view === 'side' && !ex.anyView && width > SIDE_MAX) return SAY.SIDE_ON;
     if (ex.view === 'front' && width < FRONT_MIN) return SAY.FACE_ON;
     if ((ex.measure(pose) - ex.rest) / (ex.target - ex.rest) > 0.5) return SAY.STILL;
-    if (this.id !== 'pushup' && lean(hips, shoulders) > TILT_MAX) return SAY.TALL;
+    if (this.id !== 'pushup' && this.id !== 'row' && lean(hips, shoulders) > TILT_MAX) return SAY.TALL;
     return null;
   }
 }

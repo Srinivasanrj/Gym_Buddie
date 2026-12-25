@@ -5,8 +5,8 @@ type Body = { shoulder: Point; elbow: Point; wrist: Point; hip: Point; knee: Poi
 const rad = (d: number) => (d * Math.PI) / 180;
 const at = (p: Point, len: number, deg: number): Point => ({ x: p.x + len * Math.sin(rad(deg)), y: p.y + len * Math.cos(rad(deg)) }); // 0 = down, 90 = right
 
-const REST = { squat: 175, pushup: 168, curl: 165, press: 78, lunge: 172 };
-const FULL = { squat: 88, pushup: 82, curl: 42, press: 170, lunge: 95 };
+const REST = { squat: 175, pushup: 168, curl: 165, press: 78, lunge: 172, row: 165 };
+const FULL = { squat: 88, pushup: 82, curl: 42, press: 170, lunge: 95, row: 80 };
 
 // phase 0 = rest, 1 = full depth. fault: optional fault id from engine.js.
 export function simulate(ex: ExerciseId, phase: number, { fault, aspect = 4 / 3 }: { fault?: string; aspect?: number } = {}): Landmark[] {
@@ -31,15 +31,15 @@ export function simulate(ex: ExerciseId, phase: number, { fault, aspect = 4 / 3 
     l = { shoulder, elbow, wrist, ankle, hip: on(0.55, off), knee: on(0.28, off / 2) };
   } else {
     const foot = { x: cx, y: 0.92 };
-    const bend = ex === 'curl' ? 0 : 180 - A;
+    const bend = ex === 'curl' ? 0 : ex === 'row' ? 15 : 180 - A;
     const shin = ex === 'lunge' ? 0 : bend * 0.35;
     const knee = at(foot, 0.2, 180 - shin);
     const hip = at(knee, 0.2, 180 + (bend - shin));
-    const torso = fault === 'chest' ? 62 * phase : fault === 'torso' ? 40 * phase : fault === 'swing' ? 26 * phase : ex === 'squat' ? 35 * phase : 3;
+    const torso = fault === 'chest' ? 62 * phase : fault === 'torso' ? 40 * phase : fault === 'swing' ? 26 * phase : ex === 'squat' ? 35 * phase : ex === 'row' ? 55 : 3;
     const shoulder = at(hip, 0.25, 180 - torso);
-    const upper = ex === 'curl' ? (fault === 'elbow' ? 55 * phase : 5) : 10;
+    const upper = ex === 'curl' ? (fault === 'elbow' ? 55 * phase : 5) : ex === 'row' ? -70 * phase : 10;
     const elbow = at(shoulder, 0.13, upper);
-    const wrist = at(elbow, 0.13, upper + (ex === 'curl' ? 180 - A : 20));
+    const wrist = at(elbow, 0.13, upper + (ex === 'curl' || ex === 'row' ? 180 - A : 20));
     l = { shoulder, elbow, wrist, hip, knee, ankle: foot };
     if (ex === 'lunge') {
       const k2 = at(hip, 0.2, -bend * 0.15);

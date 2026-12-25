@@ -1,8 +1,9 @@
-import { CameraSet, COUNTED, EXERCISES, FrameClock, setDone } from '@coachmate/pose';
+import { CameraSet, COUNTED, EXERCISES, FrameClock, KIND_NAMES, Recogniser, setDone, type Kind } from '@coachmate/pose';
 import { exercise } from '@coachmate/exercises';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { AppState, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import type { Item } from '../db/types';
 import { batteryLeft } from '../platform/battery';
 import { hush, say } from '../platform/voice';
 import { PoseView, type Facing } from '../platform/PoseView';
@@ -11,25 +12,29 @@ import { HowTo } from '../ui/HowTo';
 import { Button, Sheet, T } from '../ui/components';
 import { PlayerBar, type BarProps } from './PlayerBar';
 
-type Props = { exerciseId: string; title: string; aim: string; bar: BarProps; sheet: ReactNode; problem: string | null; onSave: (reps: number, sure: boolean, repSeconds: number[]) => void; onManual: (reps: number | null, why?: string) => void; onWeight?: () => void };
+type Props = { exerciseId: string; title: string; aim: string; bar: BarProps; sheet: ReactNode; problem: string | null; onSave: (reps: number, sure: boolean, repSeconds: number[]) => void; onManual: (reps: number | null, why?: string) => void; onWeight?: () => void; others: Item[]; onSwitch: (itemId: string) => void };
 
 let voice = true; // the user's own setting, read again for every set
 
+// A set that is already being counted is not interrupted to ask about the exercise.
+const ASK_UNTIL = 4;
 const LOW = 0.15;
 let agreedAt = 1; // the battery level at which the user last chose the camera anyway. Asks again 5% lower.
 
 // The camera counts one set. The set is saved by itself when it is over.
-export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onSave, onManual, onWeight }: Props) {
+export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onSave, onManual, onWeight, others, onSwitch }: Props) {
   const { repo } = useUser(), inset = useSafeAreaInsets();
   const counted = COUNTED[exerciseId]!;
   const [set] = useState(() => new CameraSet(counted, (text) => { if (voice) say(text); }));
+  const [eyes] = useState(() => new Recogniser()), [kind, setKind] = useState<Kind | null>(null); // which exercise it looks like
+  const [other, setOther] = useState<Item | null>(null), kept = useRef(false); // asked once for each set
   const [clock] = useState(() => new FrameClock());
   const [view, setView] = useState(set.view), [end, setEnd] = useState(set.end);
   const [open, setOpen] = useState(false); // the camera and the engine have started
   const [facing, setFacing] = useState<Facing>('front');
   const [front, setFront] = useState(AppState.currentState !== 'background'); // never runs behind another app
   const [battery, setBattery] = useState<number | null | undefined>(undefined); // undefined while reading, null: fine
-  const active = front && !sheet && !end && battery === null, saved = useRef(false);
+  const active = front && !sheet && !end && !other && battery === null, saved = useRef(false);
   const [agreed, setAgreed] = useState(false), saving = !!end && end.reps > 0 && (end.sure || agreed);
 
   useEffect(() => { batteryLeft().then((left) => setBattery(left !== null && left <= LOW && left <= agreedAt - 0.05 ? left : null), () => setBattery(null)); }, []);
@@ -39,9 +44,14 @@ export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onS
   useEffect(() => {
     if (!active || !open) return;
     const started = Date.now() / 1000;
-    const timer = setInterval(() => { set.tick(clock.now() ?? Date.now() / 1000 - started); setView(set.view); setEnd(set.end); }, 100);
+    const timer = setInterval(() => { set.tick(clock.now() ?? Date.now() / 1000 - started); setView(set.view); setEnd(set.end);
+      setKind(eyes.kind);
+      if (kept.current || set.end || !eyes.kind || eyes.kind === counted || set.view.reps > ASK_UNTIL) return;
+      const match = others.find((i) => COUNTED[i.exerciseId] === eyes.kind);
+      if (match) { kept.current = true; eyes.reset(); setOther(match); }
+    }, 100);
     return () => clearInterval(timer);
-  }, [active, open, set, clock]);
+  }, [active, open, set, clock, eyes, counted, others]);
   useEffect(() => { if (end?.sure && end.reps && !saved.current) { saved.current = true; if (voice) say(setDone(end.reps)); onSave(end.reps, true, set.repSeconds); } });
 
   const done = () => { if (!set.view.reps) { onManual(null); return; } set.finish(); setEnd(set.end); };
@@ -61,13 +71,21 @@ export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onS
       <Button small title="I’ll count myself" onPress={() => onManual(null)} />
     </>
   );
-  const over = sheet || low || ask;
+  const change = other && !end && (
+    <>
+      <T size="title" live>This looks like: {exercise(other.exerciseId).name}. Do that now?</T>
+      <T>It is also in today’s workout. The count starts again from 1.</T>
+      <Button big kind="primary" title="Yes, switch" onPress={() => onSwitch(other.id)} />
+      <Button big title={`No, ${exercise(exerciseId).name}`} onPress={() => setOther(null)} />
+    </>
+  );
+  const over = sheet || low || ask || change;
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
       <View style={{ flex: 1 }} aria-hidden={!!over} importantForAccessibility={over ? 'no-hide-descendants' : 'auto'}>
         <View style={{ flex: 1, overflow: 'hidden' }}>
         <PoseView active={active} facing={facing} onEngine={() => setOpen(true)} onProblem={(why) => { if (set.view.reps) set.pause(); onManual(set.view.reps || null, why); }}
-          onFrame={(landmarks, aspect, t, ms, people) => { clock.seen(t); set.frame(landmarks, aspect, t, people, ms); }} />
+          onFrame={(landmarks, aspect, t, ms, people) => { clock.seen(t); set.frame(landmarks, aspect, t, people, ms); if (eyes.frame(landmarks, aspect, t) && eyes.kind === counted) set.recognised(); }} />
         <View pointerEvents="none" style={{ position: 'absolute', top: inset.top + 84, left: 16, right: 116, alignItems: 'center', gap: 10 }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 6, borderRadius: 20 }}>
             <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: active ? '#FF453A' : '#8E8E93' }} />
@@ -76,6 +94,7 @@ export function CameraSetView({ exerciseId, title, aim, bar, sheet, problem, onS
           <View style={{ backgroundColor: '#000B', paddingHorizontal: 28, paddingVertical: 10, borderRadius: 28, alignItems: 'center' }}>
             <T size="huge" color="#DDF35B">{String(view.reps)}</T>
             <T bold color="#FFFFFF" live style={{ textAlign: 'center' }}>{open ? view.message : 'Getting the camera ready…'}</T>
+            {kind && kind !== 'none' && <T size="small" color="#FFFFFF" live>{kind === counted ? 'I see' : 'This looks like'}: {KIND_NAMES[kind]}</T>}
           </View>
         </View>
         <View style={{ position: 'absolute', top: inset.top + 84, right: inset.right + 16 }}><HowTo exerciseId={exerciseId} size={88} /></View>
