@@ -1,0 +1,78 @@
+import { LIMITS } from '@coachmate/config';
+import { EXERCISES } from '@coachmate/exercises';
+import { goodChoice, isAiAction, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
+import { NoKeyError, type Ask, type Choice, type CoachModel, type PlanAsk, type PlanModel, type SummaryAsk, type Turn } from './model.ts';
+import type { Spend } from './usage.ts';
+
+export type Answer = { status: number; body: { source: 'safety_rule'; symptom: SymptomId | null } | { source: 'ai'; reply: string; action: ActionId } | { error: 'bad_request' | 'no_key' | 'unusable' | 'unavailable' } };
+type Failure = Extract<Answer['body'], { error: string }>;
+
+const text = (x: unknown, max: number): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= max;
+// Reads the messages the AI SDK's useChat sends. Only plain text is taken; anything else in them is refused.
+const turn = (m: unknown) => {
+  const { role, parts } = (m ?? {}) as { role?: unknown; parts?: unknown };
+  if ((role !== 'user' && role !== 'assistant') || !Array.isArray(parts) || !parts.length || !parts.every((p) => p?.type === 'text' && typeof p.text === 'string')) return null;
+  return { role: role === 'user' ? 'user' as const : 'coach' as const, text: parts.map((p) => p.text).join('') };
+};
+export function readAsk(x: unknown): Ask | null {
+  const { style, facts, messages: sent } = (x ?? {}) as Record<string, unknown>, messages = Array.isArray(sent) ? sent.map(turn) : null;
+  if (style !== 'friendly' && style !== 'strict' && style !== 'funny') return null;
+  if (!Array.isArray(facts) || facts.length > 40 || !facts.every((f) => text(f, 600))) return null;
+  if (!messages?.length || messages.length > LIMITS.chat.history + 1) return null;
+  const turns = messages.filter((m) => m !== null && text(m.text, 1000)) as Turn[];
+  if (turns.length !== messages.length || turns[0].role !== 'user' || turns.at(-1)!.role !== 'user' || turns.at(-1)!.text.length > LIMITS.chat.messageMaxChars) return null;
+  return { style, facts, messages: turns.map((m) => ({ ...m, text: withoutContacts(m.text) })) };
+}
+
+export async function answer(input: unknown, model: CoachModel, spend?: Spend): Promise<Answer> {
+  const ask = readAsk(input);
+  if (!ask) return { status: 400, body: { error: 'bad_request' } };
+  // The phone checks this too. It is repeated here so no app version can skip it.
+  const symptom = urgentInText(ask.messages.at(-1)!.text);
+  if (symptom) return { status: 200, body: { source: 'safety_rule', symptom } };
+  try {
+    const r = await model.reply(ask, spend);
+    if (r.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
+    const problem = replyProblem(r.reply, ask.facts);
+    if (problem) { console.warn(`Reply not used: ${problem}`); return { status: 502, body: { error: 'unusable' } }; }
+    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: isAiAction(r.action) ? r.action : 'none' } };
+  } catch (e) { return failed(e); }
+}
+
+function failed(e: unknown): { status: number; body: Failure } {
+  // Never log what the user wrote.
+  console.error(e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'Unknown AI error');
+  return e instanceof NoKeyError ? { status: 503, body: { error: 'no_key' } } : { status: 502, body: { error: 'unavailable' } };
+}
+
+const KNOWN = new Set(EXERCISES.map((e) => e.id));
+const known = (x: unknown): x is string => typeof x === 'string' && KNOWN.has(x);
+export function readPlan(x: unknown): PlanAsk | null {
+  const { facts, workouts } = (x ?? {}) as { facts?: unknown; workouts?: unknown };
+  if (!Array.isArray(facts) || facts.length > 40 || !facts.every((f) => text(f, 600)) || !Array.isArray(workouts) || !workouts.length || workouts.length > 14) return null;
+  const good = workouts.every((w) => /^\d{1,2}$/.test(w?.id) && text(w.focus, 40) && Array.isArray(w.slots) && w.slots.length > 0 && w.slots.length <= 20
+    && w.slots.every((s: { now?: unknown; options?: unknown } | null) => known(s?.now) && Array.isArray(s?.options) && s.options.length > 0 && s.options.length <= 30 && s.options.every(known)));
+  return good && new Set(workouts.map((w) => w.id)).size === workouts.length ? { facts, workouts } : null;
+}
+// Every choice is checked against the lists that were sent. One wrong exercise drops that whole workout, never the rest.
+export async function plan(input: unknown, model: PlanModel, spend?: Spend): Promise<{ status: number; body: { workouts: Choice[] } | Failure }> {
+  const ask = readPlan(input);
+  if (!ask) return { status: 400, body: { error: 'bad_request' } };
+  try {
+    const chosen = await model.plan(ask, spend);
+    const workouts = ask.workouts.flatMap((w) => {
+      const c = chosen.find((x) => x.id === w.id);
+      return c && goodChoice(w.slots, c.exercises) ? [{ id: w.id, exercises: c.exercises, why: replyProblem(c.why, []) ? '' : c.why.trim() }] : [];
+    });
+    return workouts.length ? { status: 200, body: { workouts } } : { status: 502, body: { error: 'unusable' } };
+  } catch (e) { return failed(e); }
+}
+
+export async function summary(input: unknown, model: PlanModel, spend?: Spend): Promise<{ status: number; body: { summary: string } | Failure }> {
+  const { style, facts } = (input ?? {}) as Partial<SummaryAsk>;
+  if ((style !== 'friendly' && style !== 'strict' && style !== 'funny') || !Array.isArray(facts) || !facts.length || facts.length > 40 || !facts.every((f) => text(f, 600))) return { status: 400, body: { error: 'bad_request' } };
+  try {
+    const words = (await model.summary({ style, facts }, spend)).trim();
+    return replyProblem(words, facts) ? { status: 502, body: { error: 'unusable' } } : { status: 200, body: { summary: words } };
+  } catch (e) { return failed(e); }
+}

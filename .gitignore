@@ -7,6 +7,8 @@ node_modules/
 .expo/
 dist/
 web-build/
+/apps/mobile/public/pose/
+/apps/mobile/public/ocr/
 expo-env.d.ts
 
 # Native
@@ -31,11 +33,16 @@ yarn-error.*
 *.pem
 
 # local env files
-.env*.local
+.env
+.env.*
+!.env.example
+
+# what the coach server writes: AI use and saved phrases
+/apps/server/data/
 
 # typescript
 *.tsbuildinfo
 
 # generated native folders
-/ios
-/android
+/apps/mobile/ios
+/apps/mobile/android

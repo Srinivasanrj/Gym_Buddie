@@ -1,0 +1,117 @@
+import { randomUUID } from 'node:crypto';
+import { createServer, type IncomingMessage } from 'node:http';
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { URGENT_UNSURE, urgentReply } from '@coachmate/rules';
+import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai';
+import { WebSocketServer, type WebSocket } from 'ws';
+import { answer, plan, summary } from './coach.ts';
+import { SARVAM } from './config.ts';
+import type { CoachModel, PlanModel } from './model.ts';
+import { rupees, workoutId, type Entry, type Spend } from './usage.ts';
+import type { Speaker } from './voice.ts';
+
+export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; listen?: (app: WebSocket, spend: Spend) => void };
+export type Options = { origins: string[]; perPerson: number; perDay: number; now?: () => number; log?: (entry: Entry) => void };
+const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200;
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const parts: Buffer[] = [];
+  let size = 0;
+  for await (const part of req) { size += part.length; if (size > MAX_BYTES) throw new Error('too big'); parts.push(part); }
+  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+}
+
+// Keeps nothing a person wrote or said: it is answered and forgotten. Request counts are held in memory, and amounts used are logged.
+export function coachServer({ coach, planner, voice, listen }: Parts, { origins, perPerson, perDay, now = Date.now, log }: Options) {
+  let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0;
+  const lines = new Map<string, { text: string; workout: string }>(); // waiting to be spoken, for the few moments until the app asks for the sound
+  const roll = () => {
+    if (now() - windowStart > WINDOW) { seen = new Map(); windowStart = now(); }
+    if (now() - dayStart > DAY) { today = characters = seconds = 0; dayStart = now(); }
+  };
+  // Speech is many small requests, so it has its own, larger allowance and a limit on what it may cost in a day.
+  const allowed = (who: string, kind: 'words' | 'voice' = 'words') => {
+    roll();
+    const id = `${kind} ${who}`, used = seen.get(id) ?? 0;
+    if (used >= perPerson * (kind === 'voice' ? VOICE_TIMES : 1) || (kind === 'words' ? today >= perDay : characters >= SARVAM.perDay.characters || seconds >= SARVAM.perDay.audioMinutes * 60)) return false;
+    seen.set(id, used + 1); if (kind === 'words') today++;
+    return true;
+  };
+  const spender = (workout: string): Spend => (used) => { characters += used.characters ?? 0; seconds += used.audioSeconds ?? 0; log?.({ at: new Date(now()).toISOString(), workout, ...used, rupees: rupees(used) }); };
+  // A phone names this server itself as the origin of its socket.
+  const known = (req: IncomingMessage) => { const { origin, host } = req.headers; return !origin || origins.includes(origin) || origin === `http://${host}` || origin === `https://${host}`; };
+
+  const server = createServer(async (req, res) => {
+    const { origin } = req.headers, who = req.socket.remoteAddress ?? '?', send = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    res.setHeader('Vary', 'Origin'); res.setHeader('Cache-Control', 'no-store');
+    if (origin && !origins.includes(origin)) return send(403, { error: 'bad_origin' });
+    if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Workout'); }
+    if (req.method === 'OPTIONS') { res.writeHead(204).end(); return; }
+    if (req.method === 'GET' && req.url === '/health') return send(200, { ok: true });
+
+    // The sound of a line that was just asked for. The address is random and works once, so no words end up in a web address.
+    const id = req.method === 'GET' ? /^\/audio\/([0-9a-f-]{36})\.mp3$/.exec(req.url ?? '')?.[1] : undefined;
+    if (id) {
+      const line = lines.get(id);
+      if (!line || !voice) return send(404, { error: 'not_found' });
+      lines.delete(id);
+      const head = () => res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cross-Origin-Resource-Policy': 'cross-origin' });
+      try {
+        const ready = await voice.stored(line.text);
+        if (ready) { head().end(ready); return; }
+        const sound = await voice.speak(line.text, spender(line.workout));
+        head();
+        await pipeline(Readable.fromWeb(sound as import('node:stream/web').ReadableStream), res);
+      } catch (e) {
+        console.error(e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'Unknown speech error');
+        if (!res.headersSent) send(502, { error: 'unavailable' }); else res.destroy();
+      }
+      return;
+    }
+
+    if (req.method !== 'POST' || !['/chat', '/plan', '/summary', '/speak'].includes(req.url!)) return send(404, { error: 'not_found' });
+    if (!allowed(who, req.url === '/speak' ? 'voice' : 'words')) return send(429, { error: 'busy' });
+    let input: unknown;
+    try { input = await readJson(req); } catch { return send(400, { error: 'bad_request' }); }
+    const workout = workoutId(req.headers['x-workout']), spend = spender(workout);
+    if (req.url === '/speak') {
+      const text = (input as { text?: unknown } | null)?.text;
+      if (typeof text !== 'string' || !text.trim() || text.length > SPOKEN_MAX) return send(400, { error: 'bad_request' });
+      if (!voice) return send(503, { error: 'no_key' });
+      if (lines.size >= WAITING) lines.delete(lines.keys().next().value!);
+      const key = randomUUID();
+      lines.set(key, { text: text.trim(), workout });
+      return send(200, { id: key });
+    }
+    if (req.url !== '/chat') {
+      if (!planner) return send(503, { error: 'no_key' });
+      const { status, body } = await (req.url === '/plan' ? plan : summary)(input, planner, spend);
+      return send(status, body);
+    }
+    const { status, body } = await answer(input, coach ?? noCoach, spend);
+    if ('error' in body) return send(status, body);
+    // Sent as an AI SDK chat stream, but only once the whole reply has passed the rules: unchecked words never leave the server.
+    const { text, metadata } = body.source === 'ai' ? { text: body.reply, metadata: { source: body.source, action: body.action } }
+      : { text: body.symptom ? urgentReply(body.symptom) : URGENT_UNSURE, metadata: { source: body.source, action: null, symptom: body.symptom } };
+    await pipeUIMessageStreamToResponse({ response: res, stream: createUIMessageStream({ execute: ({ writer }) => {
+      writer.write({ type: 'start', messageMetadata: metadata });
+      writer.write({ type: 'text-start', id: 'reply' }); writer.write({ type: 'text-delta', id: 'reply', delta: text }); writer.write({ type: 'text-end', id: 'reply' });
+      writer.write({ type: 'finish' });
+    } }) });
+  });
+
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_BYTES });
+  server.on('upgrade', (req, socket, head) => {
+    const refuse = (why: string) => { socket.end(`HTTP/1.1 ${why}\r\nConnection: close\r\n\r\n`); };
+    const url = new URL(req.url ?? '/', 'http://x');
+    if (url.pathname !== '/listen') return refuse('404 Not Found');
+    if (!known(req)) return refuse('403 Forbidden');
+    if (!listen) return refuse('503 Service Unavailable');
+    if (!allowed(req.socket.remoteAddress ?? '?', 'voice')) return refuse('429 Too Many Requests');
+    sockets.handleUpgrade(req, socket, head, (app) => listen(app, spender(workoutId(url.searchParams.get('workout')))));
+  });
+  return server;
+}
+// Even without a key, an emergency still gets the fixed advice.
+const noCoach: CoachModel = { reply: async () => { const { NoKeyError } = await import('./model.ts'); throw new NoKeyError('SARVAM_API_KEY is not set.'); } };
