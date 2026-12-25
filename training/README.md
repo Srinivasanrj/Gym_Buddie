@@ -12,4 +12,10 @@ The videos are published under CC BY 4.0 (Zenodo record 7672767). The download w
 Workouts 09, 10 and 11 are never trained on. They are only for the final check. 14, 15 and 19 choose the best round.
 Training also turns the 3D bodies to random camera angles, mirrors them, hides joints, and changes speed and arm positions (hanging arms, one weight at the chest, one arm resting).
 
+**All 29 exercises.** Only the camera test uses this bigger model. The extra movements are 3D animations by [SportsReflector](https://sportsreflector.com/animations), licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) and changed here (new bodies, speeds and camera angles). They show one body, so these exercises still need a check on real people.
+
+1. Put `golden-pose-108.parquet` from https://github.com/benjaminpires/sportsreflector-open-pose-3d in `training/sr/`, install `pandas` and `pyarrow`, and run `python moves.py`.
+2. `python train_all.py 18` keeps some variations out of training. Test it with `MODEL=big.pt python check_all.py`.
+3. `python train_all.py 22 final` uses every variation. `check_all.py` then only says something new about MM-Fit's people. `python export_all.py` packs it as `exerciseModelAll.ts`, and `WANT_ALL` in the test gets the numbers it prints.
+
 To add an exercise, the model needs labelled recordings of it, from at least 10 people. Add its name to `CLASSES` here and to `KINDS` in `packages/pose/src/recognise.ts`, in the same order.

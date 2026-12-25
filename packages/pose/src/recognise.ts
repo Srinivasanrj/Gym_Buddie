@@ -1,14 +1,22 @@
 // Says which exercise someone is doing, from the last 3 seconds of body positions. Runs on the device.
-// A small network trained for this app. It knows 10 exercises and "none of these". See "Exercise model" in the README.
-import { LAYERS, WEIGHTS } from './exerciseModel.ts';
+// Two small networks trained for this app. The proven one knows 10 exercises and is used in workouts. The bigger one knows 29, and only the camera test uses it. See "Exercise model" in the README.
+import * as PROVEN_MODEL from './exerciseModel.ts';
+import * as ALL_MODEL from './exerciseModelAll.ts';
 import type { ExerciseId, Landmark } from './engine.ts';
 
-export const KINDS = ['none', 'squat', 'pushup', 'press', 'lunge', 'row', 'situp', 'triceps', 'curl', 'raise', 'jack'] as const;
+export const KINDS = ['none', 'squat', 'pushup', 'press', 'lunge', 'row', 'situp', 'triceps', 'curl', 'raise', 'jack',
+  'legPress', 'legCurl', 'legExtension', 'chestPress', 'pulldown', 'cableRow', 'deadlift', 'bench', 'bridge', 'plank', 'calf', 'pullup', 'dip', 'pushdown', 'rearFly', 'frontRaise', 'fly', 'twist', 'climber'] as const;
 export type Kind = (typeof KINDS)[number];
 export const KIND_NAMES: Record<Exclude<Kind, 'none'>, string> = {
   squat: 'Squat', pushup: 'Push-up', press: 'Shoulder press', lunge: 'Lunge', row: 'Dumbbell row',
   situp: 'Sit-up', triceps: 'Triceps extension', curl: 'Bicep curl', raise: 'Side raise', jack: 'Jumping jack',
+  legPress: 'Leg press', legCurl: 'Leg curl', legExtension: 'Leg extension', chestPress: 'Chest press machine', pulldown: 'Lat pulldown', cableRow: 'Seated cable row', deadlift: 'Deadlift', bench: 'Bench press', bridge: 'Glute bridge', plank: 'Plank',
+  calf: 'Calf raise', pullup: 'Pull-up', dip: 'Dip', pushdown: 'Triceps pushdown', rearFly: 'Rear fly', frontRaise: 'Front raise', fly: 'Chest fly', twist: 'Russian twist', climber: 'Mountain climber',
 } satisfies Record<ExerciseId, string> & Record<string, string>;
+
+// Checked on real people. The others were learned from 3D animations only.
+const PROVEN: readonly Kind[] = KINDS.slice(0, 11);
+export const proven = (kind: Kind | null) => kind !== null && PROVEN.includes(kind);
 
 const POINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
 export const FRAMES = 45, RATE = 15, INPUTS = POINTS.length * 3;
@@ -25,26 +33,28 @@ function unpack(text: string): Uint8Array {
   return out;
 }
 type Layer = { inputs: number; outputs: number; width: number; step: number; weights: Float32Array; bias: Float32Array };
-let layers: Layer[] | null = null;
+const loaded = new Map<object, Layer[]>();
 // Weights are kept as whole numbers from -127 to 127, with one scale for each output, to keep the app small.
-function load(): Layer[] {
-  if (layers) return layers;
-  const bytes = unpack(WEIGHTS);
+function load(model: typeof PROVEN_MODEL | typeof ALL_MODEL): Layer[] {
+  const ready = loaded.get(model);
+  if (ready) return ready;
+  const bytes = unpack(model.WEIGHTS);
   const view = new DataView(bytes.buffer);
   let at = 0;
-  layers = LAYERS.map(([inputs, outputs, width, step]) => {
+  const layers = model.LAYERS.map(([inputs, outputs, width, step]) => {
     const scale = new Float32Array(outputs), bias = new Float32Array(outputs), each = inputs * width, weights = new Float32Array(outputs * each);
     for (let o = 0; o < outputs; o++, at += 4) scale[o] = view.getFloat32(at, true);
     for (let o = 0; o < outputs; o++, at += 4) bias[o] = view.getFloat32(at, true);
     for (let i = 0; i < weights.length; i++, at++) weights[i] = view.getInt8(at) * scale[Math.floor(i / each)];
     return { inputs, outputs, width, step, weights, bias };
   });
+  loaded.set(model, layers);
   return layers;
 }
 
-// input: FRAMES rows of INPUTS numbers. Returns how likely each of KINDS is.
-export function classify(input: Float32Array): number[] {
-  const all = load(), last = all[all.length - 1];
+// input: FRAMES rows of INPUTS numbers. Returns how likely each of KINDS is, or only the proven ones.
+export function classify(input: Float32Array, every = false): number[] {
+  const all = load(every ? ALL_MODEL : PROVEN_MODEL), last = all[all.length - 1];
   let x = input, rows = FRAMES;
   for (const l of all.slice(0, -1)) {
     const size = l.inputs * l.width, next = Math.floor((rows - l.width) / l.step) + 1, y = new Float32Array(next * l.outputs);
@@ -66,9 +76,9 @@ export function classify(input: Float32Array): number[] {
   return e.map((v) => v / total);
 }
 
-// What was done in a video, in order. Times are in seconds.
+// What was done in a video, in order, from all the exercises. Times are in seconds.
 export function spot(frames: readonly { landmarks: readonly Landmark[]; t: number }[], aspect: number): { kind: Exclude<Kind, 'none'>; from: number; to: number }[] {
-  const eyes = new Recogniser(), out: ReturnType<typeof spot> = [];
+  const eyes = new Recogniser(1, true), out: ReturnType<typeof spot> = [];
   for (const f of frames) if (eyes.frame(f.landmarks, aspect, f.t) && eyes.kind && eyes.kind !== 'none') {
     const before = out[out.length - 1];
     if (before?.kind === eyes.kind && f.t - before.to < 5) before.to = f.t;
@@ -87,8 +97,9 @@ export class Recogniser {
   private looked = -Infinity;
   private same: { kind: Kind; times: number } = { kind: 'none', times: 0 };
   private readonly every: number;
+  private readonly all: boolean;
 
-  constructor(every = 1) { this.every = every; } // seconds between two looks
+  constructor(every = 1, all = false) { this.every = every; this.all = all; } // seconds between two looks, and whether to use the bigger network
 
   // Returns true when it took a new look.
   frame(landmarks: readonly Landmark[], aspect: number, t: number): boolean {
@@ -102,7 +113,7 @@ export class Recogniser {
     while (this.past.length > 2 && this.past[1].t <= t - need) this.past.shift();
     if (this.past[0].t > t - need || t - this.looked < this.every) return false;
     this.looked = t;
-    const shares = classify(this.input(t)), best = shares.indexOf(Math.max(...shares)), kind = KINDS[best];
+    const shares = classify(this.input(t), this.all), best = shares.indexOf(Math.max(...shares)), kind = KINDS[best];
     this.share = shares[best];
     if (this.share < SURE.share) this.same = { kind: 'none', times: 0 };
     else this.same = { kind, times: this.same.kind === kind ? this.same.times + 1 : 1 };

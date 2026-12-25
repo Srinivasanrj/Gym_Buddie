@@ -5,6 +5,7 @@ import type { Landmark } from '@coachmate/pose';
 
 // The live camera. Bodies are found on the phone. No picture leaves it, and nothing is recorded.
 export const hasPoseCamera = true;
+export const prepareCamera = () => {}; // the phone's own camera loads quickly by itself
 export type Facing = 'front' | 'back';
 // people: how many bodies were found. Only the browser version can tell.
 export type PoseViewProps = { active: boolean; facing: Facing; onFrame: (landmarks: Landmark[], aspect: number, seconds: number, thinkMs: number, people?: number) => void; onEngine?: (engine: string) => void; onProblem: (message: string) => void };

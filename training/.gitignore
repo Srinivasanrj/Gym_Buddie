@@ -1,3 +1,5 @@
 mmfit/
 *.pt
 __pycache__/
+sr/
+*.npz

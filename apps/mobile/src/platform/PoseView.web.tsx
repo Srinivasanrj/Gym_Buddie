@@ -1,6 +1,6 @@
 import type { Landmark } from '@coachmate/pose';
 import { useEffect, useLayoutEffect, useRef } from 'react';
-import { makeLandmarker } from './pose.web';
+import { makeFinder } from './pose.web';
 import type { PoseViewProps } from './PoseView';
 
 // The live camera in a browser. Bodies are found in the page. No picture leaves it, and nothing is recorded.
@@ -15,11 +15,13 @@ const PROBLEMS: Record<string, string> = {
 };
 export const explain = (e: unknown) => (e instanceof Error ? PROBLEMS[e.name] ?? e.message : String(e));
 
-let engine: ReturnType<typeof makeLandmarker> | null = null; // kept between sets: loading takes seconds
-const load = () => { engine ??= makeLandmarker(2); engine.catch(() => { engine = null; }); return engine; };
+let engine: ReturnType<typeof makeFinder> | null = null; // kept between sets: loading takes seconds
+const load = () => { engine ??= makeFinder(); engine.catch(() => { engine = null; }); return engine; };
+// Gets the body finder ready before the camera is needed. It does not touch the camera.
+export const prepareCamera = () => { load().catch(console.warn); };
 export const openCamera = (facing: 'front' | 'back') => {
   if (!navigator.mediaDevices?.getUserMedia) throw new Error('The camera only works on localhost or an https address.');
-  return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing === 'front' ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 720 } } });
+  return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: facing === 'front' ? 'user' : 'environment', width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } } });
 };
 
 // With two people in view, stays with the one nearest to where the user was. At first, the largest.
@@ -31,7 +33,7 @@ export function PoseView(props: PoseViewProps) {
   useLayoutEffect(() => { latest.current = props; });
   useEffect(() => {
     if (!active) return;
-    let stopped = false, request = 0, lastTime = -1, at: number | null = null, lastSeen = 0, stream: MediaStream | null = null;
+    let stopped = false, at: number | null = null, lastSeen = 0, crowded = false, pictures: ReturnType<typeof watch> | null = null, stream: MediaStream | null = null;
     const v = video.current!, c = canvas.current!, ctx = c.getContext('2d')!;
     const fail = (e: unknown) => { if (stopped) return; stopped = true; console.error(e); latest.current.onProblem(explain(e)); };
     (async () => {
@@ -44,30 +46,42 @@ export function PoseView(props: PoseViewProps) {
       await v.play();
       // Laptop cameras report no direction. They face the user.
       v.style.transform = c.style.transform = (stream.getVideoTracks()[0].getSettings().facingMode ?? 'user') === 'user' ? 'scaleX(-1)' : '';
-      const { landmarker, delegate } = await loading;
+      const finder = await loading;
       if (stopped) return;
-      latest.current.onEngine?.(`browser, full model, ${delegate}, ${v.videoWidth}x${v.videoHeight}`);
-      const step = () => {
+      latest.current.onEngine?.(`browser, full model, ${finder.engine}, ${v.videoWidth}x${v.videoHeight}`);
+      const began = performance.now();
+      pictures = watch(v);
+      // One picture at a time, and always the newest, so it never falls behind.
+      while (!stopped) {
+        await pictures.next();
         if (stopped) return;
-        try {
-          if (v.readyState >= 2 && v.currentTime !== lastTime) {
-            lastTime = v.currentTime;
-            if (c.width !== v.videoWidth || c.height !== v.videoHeight) { c.width = v.videoWidth; c.height = v.videoHeight; }
-            const began = performance.now(), found = landmarker.detectForVideo(v, began).landmarks as Landmark[][];
-            if (began - lastSeen > 2000) at = null;
-            const pose = found.length ? mine(found, at) : null;
-            draw(ctx, pose);
-            if (pose) { at = hip(pose); lastSeen = began; latest.current.onFrame(pose, c.width / c.height, began / 1000, performance.now() - began, found.length); }
-          }
-          request = requestAnimationFrame(step);
-        } catch (e) { fail(e); }
-      };
-      step();
+        if (v.readyState < 2) continue;
+        const taken = performance.now(), { all: found, ms } = await finder.find(v, taken);
+        if (stopped) return;
+        if (c.width !== v.videoWidth || c.height !== v.videoHeight) { c.width = v.videoWidth; c.height = v.videoHeight; }
+        if (taken - lastSeen > 2000 || (found.length > 1 && !crowded && taken - began < 5000)) at = null;
+        crowded = found.length > 1;
+        const pose = found.length ? mine(found, at) : null;
+        draw(ctx, pose);
+        if (pose) { at = hip(pose); lastSeen = taken; latest.current.onFrame(pose, c.width / c.height, taken / 1000, ms, found.length); }
+      }
     })().catch(fail);
-    return () => { stopped = true; cancelAnimationFrame(request); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
+    return () => { stopped = true; pictures?.stop(); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
   }, [active, facing]);
   const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' } as const;
   return <><video ref={video} playsInline muted style={fill} /><canvas ref={canvas} style={fill} /></>;
+}
+
+// Notices every new camera picture. next: at once if one came in the meantime, otherwise when it comes.
+function watch(v: HTMLVideoElement) {
+  let fresh = true, waiting: (() => void) | null = null, id = 0;
+  const own = 'requestVideoFrameCallback' in v; // older browsers: the screen's own rhythm
+  const seen = () => { fresh = true; waiting?.(); id = own ? v.requestVideoFrameCallback(seen) : requestAnimationFrame(seen); };
+  id = own ? v.requestVideoFrameCallback(seen) : requestAnimationFrame(seen);
+  return {
+    next: async () => { if (!fresh) await new Promise<void>((done) => { waiting = done; }); fresh = false; waiting = null; },
+    stop: () => { if (own) v.cancelVideoFrameCallback(id); else cancelAnimationFrame(id); waiting?.(); },
+  };
 }
 
 function draw(ctx: CanvasRenderingContext2D, pose: Landmark[] | null) {
