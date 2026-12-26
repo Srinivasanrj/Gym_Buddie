@@ -22,9 +22,11 @@ export class CameraSet {
   view: SetView = { phase: 'place', reps: 0, message: STEP_IN, sure: true };
   end: { reps: number; sure: boolean } | null = null;
   repSeconds: number[] = []; // how long each rep took, to a tenth
+  marks: { at: number; seconds: number; size: number }[] = []; // when each rep was counted, to find the best one
   private readonly id: CountId;
   private readonly say: (text: string) => void;
-  private early: { t: number; seconds: number; sure: boolean }[] = []; // reps done before the position check passed
+  private readonly goal: number; // the set is over at this many reps
+  private early: { t: number; seconds: number; size: number; sure: boolean }[] = []; // reps done before the position check passed
   private check: PositionCheck;
   private tracker: RepCounter;
   private last: number | null = null;   // the last picture with a person in it
@@ -38,7 +40,7 @@ export class CameraSet {
   private spoken = new Map<string, number>();
 
   // An exercise that was not checked on real people is never sure, so the user is asked about the number.
-  constructor(id: CountId, say: (text: string) => void) { this.id = id; this.view.sure = checked(id); this.say = say; this.check = new PositionCheck(id); this.tracker = new RepCounter(id); }
+  constructor(id: CountId, say: (text: string) => void, goal = Infinity) { this.id = id; this.goal = goal; this.view.sure = checked(id); this.say = say; this.check = new PositionCheck(id); this.tracker = new RepCounter(id); }
 
   frame(landmarks: readonly Landmark[], aspect: number, t: number, people = 1, thinkMs = 0) {
     if (this.end || (this.last !== null && t <= this.last)) return;
@@ -54,7 +56,7 @@ export class CameraSet {
     if (this.view.phase === 'place') {
       const { passed, problem } = this.check.update(landmarks, aspect, t), before = this.early[this.early.length - 1];
       if (before && t - before.t > EARLY_GAP) this.early = [];
-      for (const e of this.tracker.update(landmarks, aspect, t).events) if (e.type === 'rep') this.early.push({ t, seconds: e.seconds, sure: !crowded && !this.slow && (!problem || MOVING.includes(problem)) });
+      for (const e of this.tracker.update(landmarks, aspect, t).events) if (e.type === 'rep') this.early.push({ t, seconds: e.seconds, size: e.size ?? 1, sure: !crowded && !this.slow && (!problem || MOVING.includes(problem)) });
       // Two reps in a row are clear enough, also when the place is not perfect. The user is then asked about the number.
       if (this.early.length >= CLEAR && !crowded) { this.recognised(); return; }
       if (passed && !crowded) { this.set({ phase: 'count', message: 'Start when you are ready' }); this.seen = this.moved = t; this.early = []; this.tracker = new RepCounter(this.id); this.say('Good. Start when you are ready.'); }
@@ -71,7 +73,7 @@ export class CameraSet {
     }
     let message = crowded ? CROWD : out.message ?? (this.slow ? SLOW : this.view.reps ? 'Keep going' : 'Start when you are ready');
     for (const e of out.events) {
-      if (e.type === 'rep') { this.moved = t; this.repSeconds.push(Math.round(e.seconds * 10) / 10); this.set({ reps: this.view.reps + 1 }); this.say(String(this.view.reps)); message = 'Keep going'; }
+      if (e.type === 'rep') { this.moved = t; this.repSeconds.push(Math.round(e.seconds * 10) / 10); this.marks.push({ at: t, seconds: e.seconds, size: e.size ?? 1 }); this.set({ reps: this.view.reps + 1 }); if (this.full()) return; this.say(String(this.view.reps)); message = 'Keep going'; }
       else if (e.type === 'partial') { this.moved = t; this.say(`Not counted. ${e.cue}.`); message = `Not counted. ${e.cue}`; this.hold(message, t); }
     }
     this.set({ message: this.held(t) ?? message });
@@ -82,10 +84,13 @@ export class CameraSet {
   recognised() {
     if (this.view.phase !== 'place' || !this.early.length || this.end || this.paused || this.last === null) return;
     this.repSeconds = this.early.map((r) => Math.round(r.seconds * 10) / 10);
+    this.marks = this.early.map(({ t, seconds, size }) => ({ at: t, seconds, size }));
     this.set({ phase: 'count', reps: this.early.length, message: 'Keep going', sure: checked(this.id) && this.early.every((r) => r.sure) });
     this.seen = this.moved = this.last;
-    this.say(String(this.early.length));
+    if (!this.full()) this.say(String(this.early.length));
   }
+
+  private full() { if (this.view.reps < this.goal) return false; this.set({ message: 'Take rest' }); this.finish(); return true; }
 
   // Call a few times a second: with nobody in view, no pictures arrive at all.
   tick(t: number) {

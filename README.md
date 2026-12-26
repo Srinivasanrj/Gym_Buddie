@@ -12,6 +12,10 @@ The app is being rebuilt around agents, one phase at a time.
 - The plan is for the gym. Home and office workouts show up only after "Not going to the gym" on Home, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
 - Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
 - Sign-up with an age check, a health check, injuries, equipment, free days and usual gym time, and a plan for two weeks
+- **Coach in 10 Indian languages:** in Settings, pick Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia. Mayura translates the coach's workout lines and Bulbul says them
+- **Spoken note:** after a workout, say how it went. Dictate writes it down as clean text, kept only on the device
+- **Scan a trainer's plan:** Document AI reads the exercise names on a photo. Fixed rules put in only the ones that are safe for the user, and name the ones the app does not know
+- **10 reps, then rest:** the camera stops each set at 10 reps, says "10 reps. Take rest.", saves it and starts the rest timer. Exercises done one side at a time get 10 on each side. The weight goes up when every set reaches 10; when the next weight is more than 20% heavier, only after three such workouts in a row
 - Simple logging: large plus and minus buttons, a rest timer, and "Fix last set"
 - **Safety Agent:** pain stops the exercise. Chest pain, fainting, dizziness or trouble breathing stops training and advises urgent help
 - **Routine Agent:** after 3 workouts on the same weekday it uses the middle start time instead of the answer from sign-up. Reminders are set ahead on the phone, 15 minutes after that time, at most 2 a day, and cleared when a workout starts
@@ -21,10 +25,11 @@ The app is being rebuilt around agents, one phase at a time.
 - **AI choices:** the coach can suggest other exercises for the planned weeks. It picks only from what the rules allow, the user sees every change first, and sets, reps, rest and weights stay with the rules
 - **How-to figure:** a small moving figure in the corner of every exercise. Tap it to pause
 - **Voice-guided short workouts:** 10 minutes at home, 3 at a desk, or a light stretch. One tap, then hands-free. The voice sets the pace and does not see the user, so these sets never change records or weights
+- **Reels (browser only):** a short upright video of the best rep or the whole workout, made with Remotion inside the browser. The user saves or shares it, and the app never posts anything
 - Progress, records, history, routine, photos, measurements, data download and deletion, all stored on the device
 
 Not built yet: noticing arrival at the gym by location,
-the full Condition, Progress and Rest Agents (5), accounts and sync (before 6), reels (6).
+the full Condition, Progress and Rest Agents (5), accounts and sync, and reels in the phone app.
 The web version cannot send reminders.
 
 Not tested yet: the camera in a real gym, weight reading with real dumbbells, and a real phone (camera, reminders, microphone and voice).
@@ -59,6 +64,12 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 | Job | Model |
 | --- | --- |
 | Coach chat | `sarvam-105b-conversations` |
+| The button under a chat answer | Sarvam Prism (`sarvam-prism`), only when it is at least 60% sure |
+| Coach voice in other languages | Mayura (`mayura:v1`), then Bulbul (`bulbul:v3`, or `bulbul:v4-flash` for Hindi and Tamil) |
+| Spoken workout note | Dictate |
+| Reading a trainer's plan | Document AI, Extract |
+| Reel caption | Token Factory (`glm5.3-flash`), checked by the rules in English, then translated by Mayura |
+| Reel voice in other languages | Content Studio dubbing, sound only, at most 10 a day |
 | Exercise suggestions and summaries | `sarvam-105b`, strict JSON, every result checked again by the rules |
 | Speech to text | `saaras:v4`, live, `codemix` |
 | Text to speech | `bulbul:v4-flash`, streamed. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
@@ -67,7 +78,10 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 
 **Before real users:** Sarvam keeps data until you set a limit. In its dashboard, open Settings, Workspace, Data policy and set the shortest time.
 
-Sarvam never gets video, camera pictures, body measurements or health answers. Email addresses, phone numbers and the user's name are taken out of written messages,
+Not used: Voice Agents (they are phone lines, set up in the Sarvam console) and Cowork (no public API found).
+These six newer services have only been tested with a stand-in for Sarvam, not with the real service yet.
+
+Sarvam gets a photo only when the user scans a trainer's plan. It never gets video, camera pictures, body measurements or health answers. Email addresses, phone numbers and the user's name are taken out of written messages,
 but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
 
 ### The camera
@@ -75,7 +89,7 @@ but a name said aloud cannot be taken out before Sarvam hears it. Counting, weig
 In a workout, the camera counts every exercise that has reps. It checks where you stand, counts aloud, notices when
 the set is over and saves it. If it could not see the whole set, or the exercise was not yet checked on real people, it asks if the number is right. On a slow or hot device it warns and asks too, and at 15% battery it asks before starting.
 You can always count by hand or use **Fix last set**.
-It only runs during a set. Nothing is recorded, and no picture leaves the device.
+It only runs during a set, and no picture leaves the device. It records only if the user said yes to clips for reels.
 
 Bodies are found on the device by MediaPipe: in the browser from the app's own address, on phones through
 `react-native-pose-detection`. Its usage reports to Google are switched off, by `apps/mobile/scripts/get-pose.mjs` for the
@@ -130,6 +144,19 @@ without a question. That is for single pictures; the app needs 4 that agree. To 
 Settings, **Test the camera**. Choose which exercise, one of six movements, or reading weights. It works live, with gym videos for exercises and with photos for weights, and compares the result with yours. It passes with 15 or more
 pictures a second, the body fully visible 90% of the time, and at most 1 rep miscounted. The test is in development
 builds, and in web builds made with `EXPO_PUBLIC_CAMERA_TEST=1`.
+
+## Reels
+
+The user is asked once whether to record clips. Then each set is recorded in the browser, the best rep is cut out (about 3 seconds), and the rest is thrown away.
+Nothing is kept from a set in which someone else was seen. Clips are deleted after 24 hours, the next time the app is open. Finished reels stay until the user deletes them.
+
+- **Best rep:** the fullest movement of the set, and among equally full ones, the one closest to the pace of the set. It is no judgement about form or safety
+- **Best workout:** most new records, then most weight moved (weight × reps), then most reps. A first workout has no records
+- Workouts stopped for pain or a warning sign never become a reel. Exercises without a clip show the app's own drawing
+- The rules are in `packages/rules/src/reel.ts`, the reel in `apps/mobile/src/platform/ReelStudio.web.tsx`
+
+The video is made in the browser and not on a server, so it never leaves the device. This needs Chrome or Edge 94, Firefox 130 or Safari 26, or newer. Only Chrome on Windows has been tested.
+[Remotion](https://www.remotion.dev/docs/license) is free for one person and for companies of up to 3 people; larger ones need their own licence. For each video it tells remotion.pro that one was made, from which website and IP address. The app says so on the reel page.
 
 ## Check it
 

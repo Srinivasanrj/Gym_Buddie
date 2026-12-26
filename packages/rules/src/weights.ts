@@ -56,16 +56,17 @@ export function suggestWeight(past: PastSession[], plan: Prescription, step: num
   }
   if (failed(last)) return make(weight, 'same', `Last time was short of ${last.repMin} reps. Stay at ${say(weight)} and try again.`);
 
-  const reached = (top: number) => last.sets.length >= Math.max(last.plannedSets, plan.sets)
-    && last.sets.every((x) => x.reps >= top && x.weightKg !== null && showWeight(x.weightKg, units) >= weight);
-  if (!reached(plan.repMax)) return make(weight, 'same', `Stay at ${say(weight)} until every set reaches ${plan.repMax} reps.`);
+  const reached = (s: PastSession) => s.sets.length >= Math.max(s.plannedSets, plan.sets)
+    && s.sets.every((x) => x.reps >= plan.repMax && x.weightKg !== null && showWeight(x.weightKg, units) >= weight);
+  if (!reached(last)) return make(weight, 'same', `Stay at ${say(weight)} until every set reaches ${plan.repMax} reps.`);
   if (last.sets.some((x) => x.repsLeft !== null && x.repsLeft < P.minRepsLeft)) return make(weight, 'same', `Every set reached ${plan.repMax}, but with nothing to spare. Stay at ${say(weight)} once more.`);
 
   const next = round(weight + step), bigJump = step > weight * P.bigJump + 0.001;
-  if (bigJump && !reached(P.buildToReps)) {
-    return make(weight, 'build', `The next weight is a big jump. Stay at ${say(weight)} and build up to ${P.buildToReps} reps first.`, { repMax: P.buildToReps });
+  const ready = normal.slice(0, P.bigJumpAfter);
+  if (bigJump && !(ready.length === P.bigJumpAfter && ready.every((s) => weightOf(s) === weight && reached(s)))) {
+    return make(weight, 'build', `The next weight is a big jump. Stay at ${say(weight)} until every set reaches ${plan.repMax} reps in ${P.bigJumpAfter} workouts in a row.`);
   }
-  return make(next, 'up', `Every set reached ${bigJump ? P.buildToReps : plan.repMax} reps${last.sets.every((x) => x.repsLeft !== null) ? ' with some to spare' : ''}. Go up to ${say(next)}.`);
+  return make(next, 'up', `Every set reached ${plan.repMax} reps${bigJump ? ` ${P.bigJumpAfter} times in a row` : ''}${last.sets.every((x) => x.repsLeft !== null) ? ' with some to spare' : ''}. Go up to ${say(next)}.`);
 }
 
 // The next weight down for a hard day. Stays the same when there is nothing lighter.

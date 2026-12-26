@@ -156,7 +156,7 @@ function Rest({ until, next, bar, sheet, problem, onGo, onSkip, onFix }: RestPro
       <View style={{ minHeight: 460, flexGrow: 1, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', gap: 8 }}>
         <View style={{ position: 'absolute', left: '50%', top: 0, width: 400, height: 460, marginLeft: -200 }}><Rings color={c.rings} right={200} top={240} /></View>
         <PlayerBar {...bar} onDark={c.dark} />
-        <T dim style={{ fontSize: 18 }}>{over ? 'Ready when you are' : 'Rest'}</T>
+        <T dim style={{ fontSize: 18 }}>{over ? 'Ready when you are' : 'Take rest'}</T>
         <T size="huge">{clock(left)}</T>
       </View>
     )} footer={(

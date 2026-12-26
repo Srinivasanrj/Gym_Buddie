@@ -1,9 +1,11 @@
-import { AnyCounter, CameraTest, EXERCISES, FrameClock, judge, KIND_NAMES, KINDS, measureVideo, proven, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
+import { AnyCounter, CameraTest, EXERCISES, FrameClock, judge, KIND_NAMES, KINDS, measureVideo, proven, report, setDone, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { LIMITS } from '@coachmate/config';
 import { useEffect, useRef, useState } from 'react';
 import { AppState, Linking, Platform, Pressable, Share, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { askCamera, cameraAllowed, PoseView, prepareCamera, type Facing, type PoseViewProps } from '../platform/PoseView';
+import { hush, say } from '../platform/voice';
 import { readVideo, VIDEO_FPS } from '../platform/video';
 import { Button, Card, Chips, Row, Screen, Stepper, T } from '../ui/components';
 import { Back } from './Back';
@@ -108,9 +110,9 @@ export function CameraTestScreen() {
   );
 }
 
-// Names whatever exercise it sees and counts it. The number is always on the screen.
+// Names whatever exercise it sees and counts it. The number is always on the screen. At 10 reps it says to rest, and stops counting.
 function LiveFind({ onClose }: { onClose: (why?: string) => void }) {
-  const [all] = useState(() => new AnyCounter()), [view, setView] = useState<Count>({ big: '0', unit: 'reps', small: 'Step into view of the camera' }), last = useRef(0);
+  const [all, setAll] = useState(() => new AnyCounter()), [resting, setResting] = useState(false), [view, setView] = useState<Count>({ big: '0', unit: 'reps', small: 'Step into view of the camera' }), last = useRef(0);
   useEffect(() => {
     const show = (): Count => {
       const { eyes, now } = all, maybe = eyes.maybe && eyes.maybe !== 'none' ? `Maybe: ${named(eyes.maybe)}` : null;
@@ -119,10 +121,17 @@ function LiveFind({ onClose }: { onClose: (why?: string) => void }) {
       const count = eyes.maybe && eyes.maybe !== 'none' ? all.reps(eyes.maybe) : 0;
       return { ...reps(count), small: away ?? (count ? maybe : null) ?? all.hint ?? maybe ?? (eyes.kind ? 'Start an exercise' : 'Looking for you…') };
     };
-    const timer = setInterval(() => setView((v) => { const next = show(); return v.big === next.big && v.unit === next.unit && v.small === next.small ? v : next; }), 100);
+    if (resting) return;
+    const timer = setInterval(() => {
+      const next = show();
+      if (next.unit !== 'seconds' && Number(next.big) >= AIM) { setResting(true); setView({ ...reps(AIM), small: 'Take rest' }); say(setDone(AIM)); return; }
+      setView((v) => (v.big === next.big && v.unit === next.unit && v.small === next.small ? v : next));
+    }, 100);
     return () => clearInterval(timer);
-  }, [all]);
-  return <Stage {...view} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onFrame={(landmarks, aspect, t) => { last.current = Date.now(); all.frame(landmarks, aspect, t); }} />;
+  }, [all, resting]);
+  useEffect(() => hush, []);
+  const again = () => { hush(); setAll(new AnyCounter()); setView({ ...reps(0), small: 'Start when you are ready' }); setResting(false); };
+  return <Stage {...view} onNext={resting ? again : undefined} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onFrame={(landmarks, aspect, t) => { last.current = Date.now(); if (!resting) all.frame(landmarks, aspect, t); }} />;
 }
 
 function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null, why?: string) => void }) {
@@ -147,9 +156,10 @@ function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null
 }
 
 type Count = { big: string; unit: string; small: string };
+const AIM = LIMITS.reps.aim;
 const reps = (n: number) => ({ big: String(n), unit: n === 1 ? 'rep' : 'reps' });
-type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & Count & { onDone: () => void; onCancel?: () => void; onFacing?: (f: Facing) => void };
-function Stage({ big, unit, small, onDone, onCancel, onFacing, ...camera }: StageProps) {
+type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & Count & { onDone: () => void; onCancel?: () => void; onNext?: () => void; onFacing?: (f: Facing) => void };
+function Stage({ big, unit, small, onDone, onCancel, onNext, onFacing, ...camera }: StageProps) {
   const inset = useSafeAreaInsets();
   const [facing, setFacing] = useState<Facing>('front');
   const [front, setFront] = useState(AppState.currentState === 'active'); // the camera never runs behind another app
@@ -176,6 +186,7 @@ function Stage({ big, unit, small, onDone, onCancel, onFacing, ...camera }: Stag
       <View style={{ position: 'absolute', bottom: inset.bottom + 20, left: 16, right: 16, flexDirection: 'row', justifyContent: 'space-between' }}>
         <Pill title="Done" onPress={onDone} />
         <Pill title="Turn camera" onPress={turn} />
+        {onNext && <Pill title="Next set" onPress={onNext} />}
         {onCancel && <Pill title="Cancel" onPress={onCancel} />}
       </View>
     </View>

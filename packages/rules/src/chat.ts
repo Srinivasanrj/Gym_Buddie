@@ -40,6 +40,15 @@ export const ACTIONS: Record<ActionId, readonly { step: Step; label: string }[]>
 };
 // The only ones the language model may choose from.
 export const AI_ACTIONS = ['none', 'today', 'lazy', 'busy', 'tired', 'plan', 'progress'] as const satisfies readonly ActionId[];
+export const ACTION_MEANINGS: Record<(typeof AI_ACTIONS)[number], string> = {
+  none: 'nothing fits',
+  today: 'go to today’s workout',
+  lazy: 'a voice-guided 10-minute home workout with no equipment',
+  busy: 'a voice-guided 3 minutes at a desk',
+  tired: 'choose between a light 5-minute stretch and a rest day. Use it when they are tired or unwell, and do not push them to train.',
+  plan: 'see the weekly routine',
+  progress: 'see their progress',
+};
 export type CoachReply = { reply: string; action: ActionId; urgent: boolean };
 export const isAiAction = (x: unknown): x is (typeof AI_ACTIONS)[number] => (AI_ACTIONS as readonly unknown[]).includes(x);
 

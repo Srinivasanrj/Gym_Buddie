@@ -10,9 +10,10 @@ import { useUser } from '../state';
 import { Rings } from '../ui/art';
 import { HowTo } from '../ui/HowTo';
 import { Button, Screen, Stepper, T } from '../ui/components';
-import { clock, showSet } from '../ui/format';
+import { clock, showSet, target } from '../ui/format';
 import { LILAC, OnBright } from '../ui/theme';
-import { CameraIntro, CameraSetView } from './CameraSetView';
+import { hasClips } from '../platform/clips';
+import { CameraIntro, CameraSetView, ClipIntro } from './CameraSetView';
 import { PlayerBar, type BarProps } from './PlayerBar';
 import { Steps } from './Steps';
 import { useNow } from './useNow';
@@ -28,16 +29,17 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
   const [weight, setTyped] = useState<number | null | undefined>(fix && fix.weightKg !== null ? showWeight(fix.weightKg, user.units) : undefined);
   const [read, setRead] = useState<ReadWeight | null>(null); // from the camera
   const setWeight = (w: number | null) => { setRead(null); setTyped(w); };
-  const [reps, setReps] = useState<number | null>(fix ? fix.reps : timed ? null : item.repMin);
+  const [reps, setReps] = useState<number | null>(fix ? fix.reps : timed ? null : item.repMax);
   // auto: the camera starts by itself if the weight is known. A set being corrected is typed by hand.
   const [mode, setMode] = useState<'auto' | 'form' | 'scan' | 'camera' | 'manual'>(fix ? 'manual' : 'auto');
   const [camera, setCamera] = useState<boolean | null | undefined>(undefined); // undefined while loading, null: not asked yet
+  const [clips, setClips] = useState<boolean | null | undefined>(hasClips ? undefined : false); // the same, for recording clips
   const [intro, setIntro] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [startedAt, setStartedAt] = useState<number | null>(null);
   const now = useNow(startedAt !== null), elapsed = startedAt === null ? 0 : Math.max(0, Math.floor((now - startedAt) / 1000));
 
-  useEffect(() => { repo.lastTime(item.exerciseId, session.id).then(setLast, (error) => { console.error(error); setLast([]); }); repo.cameraOn().then(setCamera, () => setCamera(false)); }, [repo, item.exerciseId, session.id]);
+  useEffect(() => { repo.lastTime(item.exerciseId, session.id).then(setLast, (error) => { console.error(error); setLast([]); }); repo.cameraOn().then(setCamera, () => setCamera(false)); if (hasClips) repo.clipsOn().then(setClips, () => setClips(false)); }, [repo, item.exerciseId, session.id]);
   const reached = timed && elapsed >= item.repMax;
   useEffect(() => { if (reached) Vibration.vibrate(400); }, [reached]);
 
@@ -47,7 +49,6 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
   const weightKg = !e.usesWeight ? null : weight === undefined ? useKg : weight === null ? null : toKg(weight, user.units);
   const ready = reps !== null && (!e.usesWeight || weightKg !== null) && startedAt === null;
 
-  const unit = timed ? 'seconds' : 'reps';
   const counting = startedAt !== null, waiting = timed && reps === null;
   const step = e.needs.includes('machine') ? user.steps.machine : user.steps.dumbbells;
 
@@ -61,22 +62,24 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
       await repo.setCamera(true); setCamera(true); setIntro(false); setNote(null); setMode(readable && setNumber === 1 ? 'scan' : weightOk ? 'camera' : 'form');
     } catch (error) { console.error(error); setNote(error instanceof Error ? error.message : 'The camera could not be opened.'); }
   };
+  const answerClips = (yes: boolean) => { repo.setClips(yes).then(() => { setClips(yes); setNote(null); }, (error) => { console.error(error); setNote('That was not saved. Try again.'); }); };
   const byHand = () => { setIntro(false); setNote(null); setMode('manual'); if (camera === null) { setCamera(false); repo.setCamera(false).catch(console.error); } };
 
+  const askClips = byCamera && clips === null && !fix;
   // The number is read before the first set. Later sets use the same weight.
-  if (byCamera && last && readable && (mode === 'scan' || (mode === 'auto' && setNumber === 1 && weight === undefined))) {
+  if (byCamera && last && typeof clips === 'boolean' && readable && (mode === 'scan' || (mode === 'auto' && setNumber === 1 && weight === undefined))) {
     return <WeightScan title={`${e.name}, set ${setNumber} of ${item.sets}`} units={user.units} knownKg={knownKg} bar={bar} sheet={sheet}
       onWeight={(w) => { setTyped(undefined); setRead(w); setNote(null); setMode('camera'); }} onType={(why) => { setNote(why ?? null); setMode('form'); }} />;
   }
-  if (byCamera && last && weightOk && (mode === 'camera' || (mode === 'auto' && weight === undefined))) {
-    return <CameraSetView exerciseId={item.exerciseId} title={`${e.name}, set ${setNumber} of ${item.sets}`} aim={`Aim for ${item.repMin * sides}–${item.repMax * sides} reps${e.perSide ? ', both sides together' : ''}${e.usesWeight && shown !== null ? ` with ${shown} ${user.units}` : ''}`} bar={bar} sheet={sheet} problem={problem}
+  if (byCamera && last && typeof clips === 'boolean' && weightOk && (mode === 'camera' || (mode === 'auto' && weight === undefined))) {
+    return <CameraSetView exerciseId={item.exerciseId} title={`${e.name}, set ${setNumber} of ${item.sets}`} aim={`Do ${item.repMax * sides} reps${e.perSide ? ', both sides together' : ''}${e.usesWeight && shown !== null ? ` with ${shown} ${user.units}` : ''}`} bar={bar} sheet={sheet} problem={problem}
       onSave={(count, countSure, repSeconds) => onLog({ setNo: setNumber, weightKg, reps: each(count), repsLeft: null, countedBy: 'camera', seen: { weightBy: read?.by ?? null, confidence: read?.confidence ?? null, countSure, repSeconds } })}
       onManual={(count, why) => { if (count !== null) setReps(each(count)); setNote(why ?? null); setMode('manual'); }}
-      others={others} onSwitch={onSwitch}
+      goal={item.repMax * sides} rest={others.length > 0 || setNumber < item.sets} others={others} onSwitch={onSwitch} clip={clips ? { sessionId: session.id, itemId: item.id, setNo: setNumber } : null}
       onWeight={e.usesWeight ? () => setMode('form') : undefined} />;
   }
   return (
-    <Screen sheet={sheet || (asking && <CameraIntro exerciseId={item.exerciseId} problem={note} onUse={() => { void allow(); }} onManual={byHand} />)} hero={(
+    <Screen sheet={sheet || (asking && <CameraIntro exerciseId={item.exerciseId} problem={note} onUse={() => { void allow(); }} onManual={byHand} />) || (askClips && <ClipIntro problem={note} onAnswer={answerClips} />)} hero={(
       <OnBright>
         <View style={{ backgroundColor: LILAC, minHeight: 250, overflow: 'hidden' }}>
           <Rings color="#A28EF5" right={62} top={134} />
@@ -87,7 +90,7 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
           </View>
           <View style={{ paddingRight: inset.right + 132, paddingLeft: inset.left + 20, paddingTop: inset.top + 88, paddingBottom: 48, gap: 8 }}>
             <T size="display" style={{ fontSize: e.name.length > 18 ? 21 : 25, lineHeight: e.name.length > 18 ? 25 : 29 }}>{e.name}</T>
-            <T bold>Set {setNumber} of {item.sets}, {item.repMin}–{item.repMax} {unit}</T>
+            <T bold>Set {setNumber} of {item.sets}, {target(item)}</T>
             {item.reason && (setNumber === 1 || session.lightened) && <T>{item.reason}</T>}
             {!!last?.length && <T size="small">Last time: {last.map((l) => showSet(l, item.exerciseId, user.units)).join(', ')}</T>}
             <T size="small">{position}</T>

@@ -8,9 +8,9 @@ export function useCoachVoice(allowed: boolean | null, workout: string | null, p
   useEffect(() => {
     let gone = false;
     (async () => {
-      const yes = allowed ?? await repo.aiAllowed(), aloud = await repo.voiceOn();
+      const yes = allowed ?? await repo.aiAllowed(), aloud = await repo.voiceOn(), language = phrases ? await repo.coachLanguage() : 'en-IN'; // in chat, the coach answers in the language the user writes
       if (gone) return;
-      setVoiceOwner(yes ? { name: user.name, workout } : null);
+      setVoiceOwner(yes ? { name: user.name, workout, language } : null);
       if (yes && aloud && phrases) await prepareVoice(phrases);
     })().catch(console.error);
     return () => { gone = true; };

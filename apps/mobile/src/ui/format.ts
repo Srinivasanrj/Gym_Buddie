@@ -10,7 +10,7 @@ export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(
 
 export function target(p: PlanExercise | Item): string {
   const e = exercise(p.exerciseId);
-  return `${p.repMin}–${p.repMax} ${e.measure === 'seconds' ? 'seconds' : 'reps'}${e.perSide ? ' each side' : ''}`;
+  return `${e.measure === 'seconds' ? `${p.repMin}–${p.repMax} seconds` : `${p.repMax} reps`}${e.perSide ? ' each side' : ''}`;
 }
 export function showSet(l: Pick<SetLog, 'weightKg' | 'reps'>, exerciseId: string, units: Units): string {
   const amount = exercise(exerciseId).measure === 'seconds' ? `${l.reps} s` : `${l.reps} ${l.reps === 1 ? 'rep' : 'reps'}`;

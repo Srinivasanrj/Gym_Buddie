@@ -4,7 +4,7 @@ import { APICallError, generateText, NoObjectGeneratedError, Output, type Langua
 import { z } from 'zod';
 import { SARVAM } from './config.ts';
 import { NoKeyError, type CoachModel, type PlanModel } from './model.ts';
-import { facts, list, PLAN_RULES, RULES, STYLES, SUMMARY_RULES } from './prompt.ts';
+import { CAPTION_RULES, facts, list, PLAN_RULES, RULES, STYLES, SUMMARY_RULES } from './prompt.ts';
 import type { Spend } from './usage.ts';
 
 // Sarvam speaks the same language as OpenAI's chat service, so the Vercel AI SDK's general provider works with it.
@@ -16,6 +16,7 @@ async function ask<S extends z.ZodType>({ model, name, schema, instructions, mes
   try {
     const result = await generateText({
       model, instructions, messages, maxOutputTokens, maxRetries: 1, abortSignal: AbortSignal.timeout(timeout), output: Output.object({ schema, name }),
+      // The name of the provider below is 'sarvam' for open models too: they share one address.
       providerOptions: { sarvam: { strictJsonSchema: true, ...(think && { reasoningEffort: think }) } },
     });
     count(result.usage);
@@ -37,6 +38,13 @@ export function aiModel(model: LanguageModel): CoachModel {
     }),
   };
 }
+
+export type Writer = (facts: string[], spend?: Spend) => Promise<string>;
+// The words under a reel, by an open model from Token Factory.
+export const captionModel = (model: LanguageModel): Writer => async (known, spend) => (await ask({
+  model, name: 'reel_caption', schema: z.object({ caption: z.string() }), spend, maxOutputTokens: 1500, timeout: SARVAM.timeouts.plan, think: 'low',
+  instructions: CAPTION_RULES, messages: [{ role: 'user' as const, content: list('facts', known) }],
+})).caption.trim();
 
 export function planModel(model: LanguageModel): PlanModel {
   return {

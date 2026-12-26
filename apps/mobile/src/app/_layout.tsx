@@ -8,7 +8,9 @@ import { useFonts } from 'expo-font';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+import { useEffect } from 'react';
 import { Reminders } from '../features/Reminders';
+import { deleteOldClips } from '../platform/clips';
 import { AppProvider } from '../state';
 import { Screen, T } from '../ui/components';
 import { ThemeProvider, useColors } from '../ui/theme';
@@ -35,6 +37,7 @@ export default function Root() {
 
 function Routes({ ready }: { ready: boolean }) {
   const c = useColors();
+  useEffect(() => { deleteOldClips().catch((e) => console.warn('Old clips could not be deleted', e)); }, []);
   return (
     <>
       <StatusBar style={c.dark ? 'light' : 'dark'} />
@@ -49,6 +52,8 @@ function Routes({ ready }: { ready: boolean }) {
           <Stack.Screen name="profile/routine" />
           <Stack.Screen name="profile/photos" />
           <Stack.Screen name="profile/measure" />
+          <Stack.Screen name="profile/reels" />
+          <Stack.Screen name="reel/[id]" />
           <Stack.Screen name="profile/settings" />
           <Stack.Screen name="profile/camera-test" />
           <Stack.Screen name="workout/[id]" options={{ gestureEnabled: false }} />

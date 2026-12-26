@@ -1,6 +1,7 @@
 // Limits that can be tuned without touching the rules themselves.
 export const LIMITS = {
   minAge: 18,
+  reps: { aim: 10, least: 8 }, // a set stops at 10. Under 8 counts as too heavy
   // Most strength days a week; further free days become mobility days.
   strengthDays: { beginner: 3, intermediate: 5 },
   warmUpMinMinutes: 15,   // shorter gym and home workouts skip the separate warm-up
@@ -13,8 +14,8 @@ export const LIMITS = {
   weightStep: { kg: { dumbbells: 2.5, machine: 5 }, lb: { dumbbells: 5, machine: 10 } },
   progress: {
     minRepsLeft: 1,       // reps still possible after every set before weight goes up
-    bigJump: 0.2,         // above this, build reps first
-    buildToReps: 25,
+    bigJump: 0.2,         // above this, the same weight comes back a few times first
+    bigJumpAfter: 3,      // workouts in a row with every rep done
     failedSessions: 2,    // in a row, at the same weight, before weight comes down
     reduceMin: 0.05,
     reduceMax: 0.1,
@@ -48,6 +49,13 @@ export const LIMITS = {
     replyMaxWords: 80,    // the coach is asked for under 40; anything past this is thrown away
     messageMaxChars: 500,
     history: 10,          // earlier messages sent along with a new one
+  },
+  reel: {
+    sameSize: 0.05,       // reps within 5% of the fullest one count as equally full
+    clipHours: 24,        // clips are kept this long after the set, to make a reel from
+    before: 0.4, after: 0.6, // seconds shown around the best rep
+    maxRepSeconds: 8,
+    exercises: 5,         // at most this many in one reel
   },
   photoEveryDays: 14,
 } as const;

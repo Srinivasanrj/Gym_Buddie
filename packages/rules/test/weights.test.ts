@@ -27,11 +27,13 @@ test('a lighter first set blocks an increase', () => {
   const s = past(20, [12, 12]); s.sets[0].weightKg = 10;
   assert.deepEqual([next([s]).weight, next([s]).change], [20, 'same']);
 });
-test('a jump above 20% builds to 25 reps first', () => {
-  const build = next([past(5, [12, 12])]);
-  assert.deepEqual([build.weight, build.change, build.repMax], [5, 'build', 25]);
-  assert.equal(next([past(5, [24, 25])]).change, 'build');
-  assert.deepEqual([next([past(5, [25, 25])]).weight, next([past(5, [25, 25])]).change], [7.5, 'up']);
+test('a jump above 20% needs three full workouts in a row first', () => {
+  const full = past(5, [12, 12]), build = next([full]);
+  assert.deepEqual([build.weight, build.change, build.repMax], [5, 'build', 12], 'the reps never go above the plan');
+  assert.equal(next([full, full]).change, 'build');
+  assert.deepEqual([next([full, full, full]).weight, next([full, full, full]).change], [7.5, 'up']);
+  assert.equal(next([full, past(5, [12, 11]), full, full]).change, 'build', 'not in a row');
+  assert.equal(next([full, full, past(2.5, [12, 12])]).change, 'build', 'not all at this weight');
   assert.equal(next([past(5, [12, 12])], 1).weight, 6, 'exactly 20% with a smaller step is allowed');
   assert.equal(next([past(12.5, [12, 12])]).weight, 15, 'exactly 20% is allowed');
 });

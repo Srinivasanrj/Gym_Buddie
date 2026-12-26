@@ -1,5 +1,5 @@
 import type { BodyArea, Equipment, Place } from '@coachmate/exercises';
-import type { ActionId, Cause, CheckInAnswer, CoachStyle, DayMode, Experience, Focus, FreeDay, Goal, ScreeningAnswers, ScreeningResult, SessionItem, SymptomId, Units } from '@coachmate/rules';
+import type { ActionId, Cause, CheckInAnswer, CoachStyle, DayMode, Experience, Focus, FreeDay, Goal, ReelSet, ScreeningAnswers, ScreeningResult, SessionItem, SymptomId, Units } from '@coachmate/rules';
 
 export type Param = string | number | null;
 // The few operations the app needs, so the same SQL runs on phones, on the web and in tests.
@@ -39,10 +39,12 @@ export type CheckIn = { id: string; itemId: string; noticed: 'reps' | 'rest'; va
 export type EndReason = 'finished' | 'ended_early' | SymptomId;
 export type Session = {
   id: string; workoutId: string; focus: Focus; kind: Workout['kind']; startedAt: number; endedAt: number | null; endReason: EndReason | null;
-  restUntil: number | null; restStarted: number | null; lightened: boolean; coachNote: string | null; checkIn: CheckIn | null; items: Item[];
+  restUntil: number | null; restStarted: number | null; lightened: boolean; coachNote: string | null; userNote: string | null; checkIn: CheckIn | null; items: Item[];
 };
 
 export type PastWorkout = { id: string; day: string; startedAt: number; minutes: number; focus: Focus; kind: Workout['kind']; sets: number; endReason: EndReason };
+// A finished workout, as shown in a reel. kg is all weight moved: weight times reps.
+export type ReelFacts = { id: string; at: number; day: string; focus: Focus; minutes: number; records: number; kg: number; reps: number; sets: (ReelSet & { itemId: string; setNo: number })[] };
 export type Answer = { id: string; day: string; answer: Exclude<CheckInAnswer, 'fine'> };
 export type ChatMessage = { id: string; role: 'user' | 'coach'; text: string; source: 'user' | 'ai' | 'template' | 'safety_rule'; action: ActionId | null };
 export type Metric = { id: string; date: string; value: number }; // kg or cm
