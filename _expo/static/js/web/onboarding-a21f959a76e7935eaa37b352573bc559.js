@@ -1,0 +1,1 @@
+__d(function(g,r,i,a,m,e,d){"use strict";Object.defineProperty(e,'__esModule',{value:!0}),Object.defineProperty(e,"default",{enumerable:!0,get:function(){return o}});var n=r(d[0]),t=r(d[1]),u=r(d[2]);function o(){const{reload:o}=(0,t.useApp)();return(0,u.jsx)(n.Onboarding,{onSaved:o})}},772,[982,943,6]);
