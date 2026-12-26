@@ -4,15 +4,17 @@ import { dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SARVAM } from './config.ts';
 
-export type Used = { model: string; input?: number; cached?: number; output?: number; audioSeconds?: number; characters?: number };
+export type Used = { model: string; input?: number; cached?: number; output?: number; audioSeconds?: number; characters?: number; pages?: number; dubSeconds?: number };
 export type Entry = Used & { at: string; workout: string; rupees: number };
 export type Spend = (used: Used) => void;
 export const USAGE_FILE = fileURLToPath(new URL('../data/usage.jsonl', import.meta.url));
 
 export function rupees(u: Used, price = SARVAM.rupees): number {
   const cached = Math.min(u.cached ?? 0, u.input ?? 0);
-  return (((u.input ?? 0) - cached) * price.perMillion.input + cached * price.perMillion.cached + (u.output ?? 0) * price.perMillion.output) / 1e6
-    + ((u.audioSeconds ?? 0) / 60) * price.perAudioMinute + ((u.characters ?? 0) / 1000) * price.perThousandCharacters;
+  const tokens = price.own[u.model] ?? price.perMillion;
+  return (((u.input ?? 0) - cached) * tokens.input + cached * tokens.cached + (u.output ?? 0) * tokens.output) / 1e6
+    + ((u.audioSeconds ?? 0) / 60) * (price.ownMinutes[u.model] ?? price.perAudioMinute) + ((u.characters ?? 0) / 1000) * (price.ownCharacters[u.model] ?? price.perThousandCharacters)
+    + (u.pages ?? 0) * price.perPage + ((u.dubSeconds ?? 0) / 60) * price.perDubMinute;
 }
 // The app sends the random id of the open workout. Anything else counts as "no workout".
 export const workoutId = (x: unknown) => (typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x) ? x : 'no workout');

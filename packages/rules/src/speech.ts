@@ -8,6 +8,11 @@ const SCRIPTS: [string, RegExp][] = [
 // The voice to use. Mixed speech counts as the Indian language in it, because those voices also know English words.
 export const languageOf = (text: string) => SCRIPTS.find(([, script]) => script.test(text))?.[0] ?? 'en-IN';
 
+// The languages the coach can speak during a workout.
+export const LANGUAGES = [['en-IN', 'English'], ['hi-IN', 'हिन्दी'], ['ta-IN', 'தமிழ்'], ['te-IN', 'తెలుగు'], ['kn-IN', 'ಕನ್ನಡ'], ['ml-IN', 'മലയാളം'], ['mr-IN', 'मराठी'], ['bn-IN', 'বাংলা'], ['gu-IN', 'ગુજરાતી'], ['pa-IN', 'ਪੰਜਾਬੀ'], ['od-IN', 'ଓଡ଼ିଆ']] as const;
+export type Language = (typeof LANGUAGES)[number][0];
+export const isLanguage = (x: unknown): x is Language => LANGUAGES.some(([id]) => id === x);
+
 // Takes out what could identify someone before anything is sent to the AI service.
 export function withoutContacts(text: string, name = ''): string {
   let out = text.replace(/[^\s@]+@[^\s@]+\.[^\s@]+/g, '[email]').replace(/(?:https?:\/\/|www\.)\S+/gi, '[link]')

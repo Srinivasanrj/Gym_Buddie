@@ -7,25 +7,28 @@ import { CAMERA_PHRASES } from '@coachmate/pose';
 import { GUIDE_PHRASES, languageOf } from '@coachmate/rules';
 import { WebSocket } from 'ws';
 import { SARVAM } from './config.ts';
+import type { Translate } from './more.ts';
 import type { Spend } from './usage.ts';
 
 const KEEP = fileURLToPath(new URL('../data/voice/', import.meta.url));
 const COMMON = new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES]);
 
-export type Speaker = { stored(text: string): Promise<Uint8Array | null>; speak(text: string, spend: Spend): Promise<ReadableStream<Uint8Array>> };
-export function speaker(key: string, { fetcher = fetch, dir = KEEP }: { fetcher?: typeof fetch; dir?: string } = {}): Speaker {
-  const place = (text: string) => { const language = languageOf(text), model = SARVAM.models.speak, voice = SARVAM.voices[language]; return { language, model, voice, file: join(dir, `${createHash('sha256').update(JSON.stringify([model, voice, language, text])).digest('hex')}.mp3`) }; };
+export type Speaker = { stored(text: string, language?: string): Promise<Uint8Array | null>; speak(text: string, spend: Spend, language?: string): Promise<ReadableStream<Uint8Array>> };
+// language: the one the user picked. An English line is put into it first, by Mayura.
+export function speaker(key: string, { fetcher = fetch, dir = KEEP, translate }: { fetcher?: typeof fetch; dir?: string; translate?: Translate } = {}): Speaker {
+  const place = (text: string, asked?: string) => { const language = asked ?? languageOf(text), own = SARVAM.voices[language], model = own ? SARVAM.models.speak : SARVAM.models.speakMore, voice = own ?? SARVAM.voiceMore; return { language, model, voice, file: join(dir, `${createHash('sha256').update(JSON.stringify([model, voice, language, text])).digest('hex')}.mp3`) }; };
   return {
     // Only the app's own fixed phrases are ever kept. What the coach says to a person is not.
-    stored: async (text) => (COMMON.has(text) ? readFile(place(text).file).catch(() => null) : null),
-    async speak(text, spend) {
-      const { language, model, voice, file } = place(text);
+    stored: async (text, asked) => (COMMON.has(text) ? readFile(place(text, asked).file).catch(() => null) : null),
+    async speak(text, spend, asked) {
+      const { language, model, voice, file } = place(text, asked);
+      const words = translate && language !== 'en-IN' && languageOf(text) === 'en-IN' && /[a-z]/i.test(text) ? await translate(text, language, spend) : text;
       const res = await fetcher(`${SARVAM.api}/text-to-speech/stream`, {
         method: 'POST', headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(SARVAM.timeouts.speak * 4),
-        body: JSON.stringify({ text, language_code: language, model, ...(voice && { speaker: voice }), output_audio_codec: 'mp3', speech_sample_rate: 24000, output_audio_bitrate: '64k' }),
+        body: JSON.stringify({ text: words, language_code: language, model, speaker: voice, output_audio_codec: 'mp3', speech_sample_rate: 24000, output_audio_bitrate: '64k' }),
       });
       if (!res.ok || !res.body) { await res.body?.cancel(); throw new Error(`Speech failed: ${res.status}`); }
-      spend({ model, characters: text.length });
+      spend({ model, characters: words.length });
       if (!COMMON.has(text)) return res.body;
       const parts: Uint8Array[] = [];
       return res.body.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({

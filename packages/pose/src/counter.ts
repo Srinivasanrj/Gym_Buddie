@@ -141,7 +141,8 @@ export class RepCounter {
       this.down = false;
       if (t - this.counted >= GAP) {
         this.counted = t;
-        if (low + range - this.lowest[i] >= rule.full) events.push({ type: 'rep', clean: true, faults: [], seconds: this.lowAt - this.top! + (t - this.lowAt) / UP }); // the way back is not finished yet
+        const size = (low + range - this.lowest[i]) / rule.full;
+        if (size >= 1) events.push({ type: 'rep', clean: true, faults: [], size, seconds: this.lowAt - this.top! + (t - this.lowAt) / UP }); // the way back is not finished yet
         else if (rule.cue) events.push({ type: 'partial', cue: rule.cue });
       }
       this.leave(t);

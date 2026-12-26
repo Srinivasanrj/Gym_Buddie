@@ -1,7 +1,9 @@
 import { LIMITS } from '@coachmate/config';
 import { EXERCISES } from '@coachmate/exercises';
-import { goodChoice, isAiAction, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
+import { goodChoice, isAiAction, isLanguage, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
 import { NoKeyError, type Ask, type Choice, type CoachModel, type PlanAsk, type PlanModel, type SummaryAsk, type Turn } from './model.ts';
+import type { Writer } from './ai.ts';
+import type { Decide, Translate } from './more.ts';
 import type { Spend } from './usage.ts';
 
 export type Answer = { status: number; body: { source: 'safety_rule'; symptom: SymptomId | null } | { source: 'ai'; reply: string; action: ActionId } | { error: 'bad_request' | 'no_key' | 'unusable' | 'unavailable' } };
@@ -24,18 +26,20 @@ export function readAsk(x: unknown): Ask | null {
   return { style, facts, messages: turns.map((m) => ({ ...m, text: withoutContacts(m.text) })) };
 }
 
-export async function answer(input: unknown, model: CoachModel, spend?: Spend): Promise<Answer> {
+// decide: Prism picks the button at the same time, so nobody waits longer. If it is unsure or fails, the coach's own choice stays.
+export async function answer(input: unknown, model: CoachModel, spend: Spend = () => {}, decide?: Decide): Promise<Answer> {
   const ask = readAsk(input);
   if (!ask) return { status: 400, body: { error: 'bad_request' } };
   // The phone checks this too. It is repeated here so no app version can skip it.
   const symptom = urgentInText(ask.messages.at(-1)!.text);
   if (symptom) return { status: 200, body: { source: 'safety_rule', symptom } };
   try {
+    const words = ask.messages.at(-1)!.text, button = decide?.(words, spend).catch((e) => { console.error(e instanceof Error ? e.message.slice(0, 200) : 'No decision'); return null; });
     const r = await model.reply(ask, spend);
     if (r.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
     const problem = replyProblem(r.reply, ask.facts);
     if (problem) { console.warn(`Reply not used: ${problem}`); return { status: 502, body: { error: 'unusable' } }; }
-    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: isAiAction(r.action) ? r.action : 'none' } };
+    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: await button ?? (isAiAction(r.action) ? r.action : 'none') } };
   } catch (e) { return failed(e); }
 }
 
@@ -68,11 +72,25 @@ export async function plan(input: unknown, model: PlanModel, spend?: Spend): Pro
   } catch (e) { return failed(e); }
 }
 
-export async function summary(input: unknown, model: PlanModel, spend?: Spend): Promise<{ status: number; body: { summary: string } | Failure }> {
-  const { style, facts } = (input ?? {}) as Partial<SummaryAsk>;
+// The rules check the English words. Only then are they put into the user's language.
+async function inTheirWords(words: string, language: unknown, spend: Spend, translate?: Translate) {
+  if (!translate || !isLanguage(language) || language === 'en-IN') return words;
+  try { return await translate(words, language, spend); } catch (e) { console.error(e instanceof Error ? e.message.slice(0, 200) : 'No translation'); return words; }
+}
+export async function caption(input: unknown, write: Writer, spend: Spend = () => {}, translate?: Translate): Promise<{ status: number; body: { caption: string } | Failure }> {
+  const { facts, language } = (input ?? {}) as { facts?: unknown; language?: unknown };
+  if (!Array.isArray(facts) || !facts.length || facts.length > 20 || !facts.every((f) => text(f, 200))) return { status: 400, body: { error: 'bad_request' } };
+  try {
+    const words = await write(facts.map((f) => withoutContacts(f)), spend);
+    return replyProblem(words, facts) ? { status: 502, body: { error: 'unusable' } } : { status: 200, body: { caption: await inTheirWords(words, language, spend, translate) } };
+  } catch (e) { return failed(e); }
+}
+
+export async function summary(input: unknown, model: PlanModel, spend: Spend = () => {}, translate?: Translate): Promise<{ status: number; body: { summary: string } | Failure }> {
+  const { style, facts, language } = (input ?? {}) as Partial<SummaryAsk> & { language?: unknown };
   if ((style !== 'friendly' && style !== 'strict' && style !== 'funny') || !Array.isArray(facts) || !facts.length || facts.length > 40 || !facts.every((f) => text(f, 600))) return { status: 400, body: { error: 'bad_request' } };
   try {
     const words = (await model.summary({ style, facts }, spend)).trim();
-    return replyProblem(words, facts) ? { status: 502, body: { error: 'unusable' } } : { status: 200, body: { summary: words } };
+    return replyProblem(words, facts) ? { status: 502, body: { error: 'unusable' } } : { status: 200, body: { summary: await inTheirWords(words, language, spend, translate) } };
   } catch (e) { return failed(e); }
 }

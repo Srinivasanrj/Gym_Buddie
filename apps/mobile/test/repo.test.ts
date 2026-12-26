@@ -547,3 +547,50 @@ test('what the camera saw is saved with the set, and typed sets say nothing abou
   const rows = raw.prepare('SELECT weight_by, weight_confidence, count_sure, rep_seconds, completed_at > 0 AS at FROM set_logs ORDER BY set_no').all().map((r) => Object.values(r));
   assert.deepEqual(rows, [['camera', 0.93, 1, '[2.1,2.4]', 1], [null, null, null, null, 1]]);
 });
+
+// Reels
+test('a reel uses only finished, counted workouts, and knows the records', async () => {
+  const s = await setup(), { workoutId, exerciseId } = await weighted(s);
+  assert.equal(await s.repo.getBestWorkout(), null);
+  const a = await train(s, workoutId, exerciseId, [{ reps: 10, kg: 20 }, { reps: 10, kg: 30 }]);
+  const b = await train(s, workoutId, exerciseId, [{ reps: 8, kg: 40 }, { reps: 5, kg: 45 }]);
+  const c = await train(s, workoutId, exerciseId, [{ reps: 20, kg: 40 }]);
+  const first = (await s.repo.getReel(a.session.id))!, second = (await s.repo.getReel(b.session.id))!;
+  assert.deepEqual([first.records, first.kg, first.reps], [0, 500, 20], 'a first workout has no records');
+  assert.deepEqual([second.records, second.sets.map((x) => x.record)], [1, [false, true]]);
+  assert.equal((await s.repo.getReel(c.session.id))!.records, 0);
+  assert.equal((await s.repo.getBestWorkout())!.id, b.session.id);
+});
+test('a workout with pain or a warning sign never becomes a reel', async () => {
+  const s = await setup(), { workoutId, exerciseId } = await weighted(s);
+  const hurt = await train(s, workoutId, exerciseId, [{ reps: 8, kg: 40 }], (id, item) => s.repo.reportSafety('pain', id, item));
+  assert.equal(await s.repo.getReel(hurt.session.id), null);
+  const id = await s.repo.startSession(workoutId), item = (await s.repo.getSession(id))!.items[0];
+  await s.repo.logSet(id, item, { setNo: 1, reps: 8, weightKg: null, repsLeft: null }, null);
+  await s.repo.reportSafety('fainting', id);
+  assert.equal(await s.repo.getReel(id), null);
+  assert.equal(await s.repo.getBestWorkout(), null);
+});
+test('clips are off until the user says yes', async () => {
+  const { repo } = await setup();
+  assert.equal(await repo.clipsOn(), null);
+  await repo.setClips(true); assert.equal(await repo.clipsOn(), true);
+  await repo.setClips(false); assert.equal(await repo.clipsOn(), false);
+});
+
+test('plans and an open workout made before become 10 reps, and finished ones stay as they were', async () => {
+  const raw = new DatabaseSync(':memory:'), last = MIGRATIONS.findIndex((m) => m.includes('Every set is now 10 reps'));
+  for (const m of MIGRATIONS.slice(0, last)) raw.exec(m);
+  raw.exec(`PRAGMA user_version = ${last}`);
+  raw.exec(`INSERT INTO plans VALUES ('p','${MON}',1,NULL);`);
+  for (const [id, status, ended] of [['open', 'planned', 'NULL'], ['old', 'done', '2']]) raw.exec(`
+    INSERT INTO planned_workouts (id, plan_id, date, place, focus, minutes, status, updated_at) VALUES ('${id}','p','${MON}','gym','full',40,'${status}',1);
+    INSERT INTO sessions (id, planned_workout_id, started_at, ended_at, updated_at) VALUES ('${id}','${id}',1,${ended},1);
+    INSERT INTO planned_exercises VALUES ('${id}r','${id}','leg-press',0,2,10,15,90,1,NULL), ('${id}t','${id}','plank',1,2,20,40,45,1,NULL);
+    INSERT INTO session_exercises (id, session_id, exercise_id, position, sets, rep_min, rep_max, rest_seconds, status, updated_at) VALUES ('${id}r','${id}','leg-press',0,2,10,15,90,'pending',1), ('${id}t','${id}','plank',1,2,20,40,45,'pending',1);`);
+  await openRepo(wrap(raw), randomUUID);
+  for (const table of ['planned_exercises', 'session_exercises']) {
+    const got = raw.prepare(`SELECT id, rep_min AS a, rep_max AS b FROM ${table} ORDER BY id`).all().map((r) => `${r.id} ${r.a}-${r.b}`);
+    assert.deepEqual(got, ['oldr 10-15', 'oldt 20-40', 'openr 8-10', 'opent 20-40'], table);
+  }
+});

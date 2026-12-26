@@ -43,9 +43,7 @@ export function prescribe(e: Exercise, input: PlanInput, focus: Focus): PlannedE
     return { exerciseId: e.id, sets: focus === 'office' ? 1 : 2, repMin: easy ? 30 : 20, repMax: easy ? 45 : 40, restSeconds: easy ? 15 : 45 };
   }
   const sets = focus === 'office' ? 1 : input.experience === 'beginner' ? 2 : 3;
-  // Low-rep strength work is only for people with experience, on weighted exercises.
-  const [repMin, repMax] = input.goal === 'strength' && input.experience === 'intermediate' && e.usesWeight ? [5, 8]
-    : input.goal === 'strength' || input.goal === 'muscle' ? [8, 12] : [10, 15];
+  const { least: repMin, aim: repMax } = LIMITS.reps; // the user's own wish: 10 reps, then rest
   const restSeconds = focus === 'office' ? 20 : input.goal === 'strength' ? 120 : input.goal === 'muscle' ? 90 : 60;
   return { exerciseId: e.id, sets, repMin, repMax, restSeconds };
 }

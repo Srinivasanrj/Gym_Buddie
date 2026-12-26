@@ -1,6 +1,7 @@
 import { useRouter, type Href } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, View } from 'react-native';
+import { hasClips } from '../../platform/clips';
 import { today, useUser } from '../../state';
 import { Icon } from '../../ui/art';
 import { Button, Card, Screen, T } from '../../ui/components';
@@ -9,6 +10,7 @@ import { useColors } from '../../ui/theme';
 const LINKS: { title: string; url: Href }[] = [
   { title: 'Progress and records', url: '/profile/progress' },
   { title: 'Workout history', url: '/profile/history' },
+  ...(hasClips ? [{ title: 'Reels', url: '/profile/reels' as const }] : []),
   { title: 'Food and sleep answers', url: '/profile/answers' },
   { title: 'Weekly routine', url: '/profile/routine' },
   { title: 'Progress photos', url: '/profile/photos' },

@@ -149,9 +149,9 @@ test('speech: fixed phrases are bought once, other lines every time, and each ad
     await running({ voice: speaker('test', { fetcher, dir }) }, async (url) => {
       const id = randomUUID(), order = async (text: string) => (await (await fetch(`${url}/speak`, { method: 'POST', headers: { 'X-Workout': id }, body: JSON.stringify({ text }) })).json() as { id: string }).id;
       const hear = async (text: string) => fetch(`${url}/audio/${await order(text)}.mp3`);
-      const first = await hear('Set done. 8 reps.');
+      const first = await hear('8 reps. Take rest.');
       assert.deepEqual([first.status, first.headers.get('content-type'), first.headers.get('cross-origin-resource-policy'), await first.text()], [200, 'audio/mpeg', 'cross-origin', 'SOUND']);
-      assert.equal(await (await hear('Set done. 8 reps.')).text(), 'SOUND');
+      assert.equal(await (await hear('8 reps. Take rest.')).text(), 'SOUND');
       assert.equal(sent.length, 1, 'the second time it came from the saved copy');
       await (await hear('ஒரு set போதும்.')).text(); await (await hear('ஒரு set போதும்.')).text();
       assert.equal(sent.length, 3, 'what the coach says to a person is not kept');
@@ -162,8 +162,8 @@ test('speech: fixed phrases are bought once, other lines every time, and each ad
       assert.equal((await fetch(`${url}/audio/${once}.mp3`)).status, 404);
       status = 500;
       assert.equal((await hear('Not today.')).status, 502);
-      assert.deepEqual(log.map((e) => [e.workout, e.characters]), [[id, 17], [id, 15], [id, 15], [id, 9]]);
-      assert.doesNotMatch(JSON.stringify(log), /Set done|போதும்/, 'the log has no words in it');
+      assert.deepEqual(log.map((e) => [e.workout, e.characters]), [[id, 18], [id, 15], [id, 15], [id, 9]]);
+      assert.doesNotMatch(JSON.stringify(log), /Take rest|போதும்/, 'the log has no words in it');
     }, 3, (e) => log.push(e));
   } finally { rmSync(dir, { recursive: true }); }
 });

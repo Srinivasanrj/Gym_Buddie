@@ -29,7 +29,7 @@ export type Exercise = {
 export type RepEvent =
   | { type: 'fault'; id: string; cue: string }
   | { type: 'partial'; cue: string }
-  | { type: 'rep'; clean: boolean; faults: string[]; seconds: number };
+  | { type: 'rep'; clean: boolean; faults: string[]; seconds: number; size?: number };
 export type Reading = { ready: boolean; message: string | null; progress: number; events: RepEvent[]; guessed?: boolean }; // guessed: part of the body is outside the picture
 
 // One person's limits for one exercise. They only ever relax the standard, and only so far.

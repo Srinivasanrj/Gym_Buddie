@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useRef } from 'react';
 import { makeFinder } from './pose.web';
 import type { PoseViewProps } from './PoseView';
 
-// The live camera in a browser. Bodies are found in the page. No picture leaves it, and nothing is recorded.
+// The live camera in a browser. Bodies are found in the page. No picture leaves it. It records only when it gets a film.
 export const hasPoseCamera = true;
 export type { Facing, PoseViewProps } from './PoseView';
 
@@ -29,7 +29,7 @@ const hip = (p: Landmark[]) => (p[23].x + p[24].x) / 2, tall = (p: Landmark[]) =
 const mine = (all: Landmark[][], x: number | null) => all.reduce((a, b) => ((x === null ? tall(b) > tall(a) : Math.abs(hip(b) - x) < Math.abs(hip(a) - x)) ? b : a));
 
 export function PoseView(props: PoseViewProps) {
-  const { active, facing } = props, video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null), latest = useRef(props);
+  const { active, facing, film } = props, video = useRef<HTMLVideoElement>(null), canvas = useRef<HTMLCanvasElement>(null), latest = useRef(props);
   useLayoutEffect(() => { latest.current = props; });
   useEffect(() => {
     if (!active) return;
@@ -51,6 +51,7 @@ export function PoseView(props: PoseViewProps) {
       latest.current.onEngine?.(`browser, full model, ${finder.engine}, ${v.videoWidth}x${v.videoHeight}`);
       const began = performance.now();
       pictures = watch(v);
+      film?.start(stream);
       const body = new Follower();
       const paint = () => { draw(ctx, body.now(performance.now())); lines = requestAnimationFrame(paint); };
       lines = requestAnimationFrame(paint);
@@ -69,8 +70,8 @@ export function PoseView(props: PoseViewProps) {
         if (pose) { at = hip(pose); lastSeen = taken; latest.current.onFrame(pose, c.width / c.height, taken / 1000, ms, found.length); }
       }
     })().catch(fail);
-    return () => { stopped = true; cancelAnimationFrame(lines); pictures?.stop(); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
-  }, [active, facing]);
+    return () => { stopped = true; film?.stop(); cancelAnimationFrame(lines); pictures?.stop(); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
+  }, [active, facing, film]);
   const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' } as const;
   return <><video ref={video} playsInline muted style={fill} /><canvas ref={canvas} style={fill} /></>;
 }

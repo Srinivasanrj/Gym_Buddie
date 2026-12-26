@@ -91,6 +91,13 @@ export const MIGRATIONS = [`
   -- 1 when the whole set was seen, 0 when the user was asked about the count.
   ALTER TABLE set_logs ADD COLUMN count_sure INTEGER;
   ALTER TABLE set_logs ADD COLUMN rep_seconds TEXT; -- a list, one number for each rep
+`, `
+  -- Every set is now 10 reps. Changes what is still ahead or open. Timed exercises are 40 seconds or more, so they stay.
+  UPDATE planned_exercises SET rep_min = 8, rep_max = 10 WHERE rep_max <= 25 AND planned_workout_id IN (SELECT id FROM planned_workouts WHERE status = 'planned');
+  UPDATE session_exercises SET rep_min = MIN(rep_min, 8), rep_max = 10 WHERE rep_max BETWEEN 11 AND 25 AND session_id IN (SELECT id FROM sessions WHERE ended_at IS NULL);
+`, `
+  -- What the user said about the workout, written down by Dictate.
+  ALTER TABLE sessions ADD COLUMN user_note TEXT;
 `];
 
 export async function migrate(db: Db): Promise<void> {

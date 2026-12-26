@@ -2,11 +2,12 @@
 import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
 import { LIMITS } from '@coachmate/config';
 import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
-import { addDays, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
+import { addDays, bestSet, bestWorkout, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId, isLanguage, type Language } from '@coachmate/rules';
 import { migrate, TABLES } from './schema.ts';
-import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, Session, SetLog, Theme, User, Workout } from './types.ts';
+import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, ReelFacts, Session, SetLog, Theme, User, Workout } from './types.ts';
 
 type Row = Record<string, Param>;
+type Lift = { kg: number | null; reps: number };
 type LastTime = { weightKg: number | null; reps: number };
 
 export async function openRepo(db: Db, uuid: () => string, now: () => number = Date.now) {
@@ -146,7 +147,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
   }
 
   async function getSession(id: string): Promise<Session | null> {
-    const [s] = await db.all<Omit<Session, 'items' | 'checkIn' | 'lightened'> & { lightened: number }>(`SELECT s.id, s.planned_workout_id AS workoutId, w.focus, w.kind, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, s.rest_until AS restUntil, s.rest_started AS restStarted, s.lightened, s.coach_note AS coachNote
+    const [s] = await db.all<Omit<Session, 'items' | 'checkIn' | 'lightened'> & { lightened: number }>(`SELECT s.id, s.planned_workout_id AS workoutId, w.focus, w.kind, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, s.rest_until AS restUntil, s.rest_started AS restStarted, s.lightened, s.coach_note AS coachNote, s.user_note AS userNote
       FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id WHERE s.id = ? AND s.deleted_at IS NULL`, [id]);
     if (!s) return null;
     const items = await db.all<Omit<Item, 'logs'>>('SELECT id, exercise_id AS exerciseId, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds, status, target_weight_kg AS targetKg, reason FROM session_exercises WHERE session_id = ? ORDER BY position', [id]);
@@ -248,6 +249,28 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     return rows.map(({ at, ...r }) => ({ ...r, day: toDay(new Date(at)) }));
   }
 
+  // Finished workouts that can become a reel. Left out: workouts stopped for safety, exercises stopped by pain, and guided ones nobody counted.
+  async function reels(): Promise<ReelFacts[]> {
+    const rows = await db.all<{ id: string; startedAt: number; endedAt: number; reason: string; focus: ReelFacts['focus']; itemId: string; exerciseId: string; status: string; repMax: number; setNo: number; kg: number | null; reps: number }>(`
+      SELECT s.id, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS reason, w.focus, e.id AS itemId, e.exercise_id AS exerciseId, e.status, e.rep_max AS repMax, l.set_no AS setNo, l.weight_kg AS kg, l.reps
+      FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id JOIN sessions s ON s.id = e.session_id JOIN planned_workouts w ON w.id = s.planned_workout_id
+      WHERE w.kind = 'plan' AND s.ended_at IS NOT NULL AND s.deleted_at IS NULL AND l.reps > 0 ORDER BY l.completed_at, l.rowid`);
+    const out = new Map<string, ReelFacts>(), tops = new Map<string, { session: string; best: Lift; before: Lift | null }>(), pain = new Set(rows.filter((r) => r.status === 'pain').map((r) => r.id));
+    for (const r of rows) {
+      const top = tops.get(r.exerciseId), set = { kg: r.kg, reps: r.reps }, timed = exercise(r.exerciseId).measure === 'seconds';
+      const before = top ? (top.session === r.id ? top.before : top.best) : null, best = top ? bestSet([top.best, set])! : set;
+      tops.set(r.exerciseId, { session: r.id, best, before });
+      const record = !timed && !!before && best === set; // better than every earlier workout. A first workout has no records
+      if (SYMPTOMS.some((x) => x.id === r.reason) || pain.has(r.id)) continue;
+      const w = out.get(r.id) ?? { id: r.id, at: r.startedAt, day: toDay(new Date(r.startedAt)), focus: r.focus, minutes: Math.max(1, Math.round((r.endedAt - r.startedAt) / 60000)), records: 0, kg: 0, reps: 0, sets: [] };
+      out.set(r.id, w);
+      if (record) { for (const x of w.sets) if (x.exerciseId === r.exerciseId && x.record) { x.record = false; w.records--; } w.records++; }
+      if (!timed) { w.reps += r.reps; w.kg += (r.kg ?? 0) * r.reps; }
+      w.sets.push({ itemId: r.itemId, setNo: r.setNo, exerciseId: r.exerciseId, kg: r.kg, reps: r.reps, repMax: r.repMax, record });
+    }
+    return [...out.values()];
+  }
+
   async function getFacts(today: Day): Promise<{ input: FactInput; facts: string[] }> {
     const user = (await getUser())!, week = await workouts('date >= ? AND date <= ?', [weekStart(today), addDays(weekStart(today), 13)]);
     const thisWeek = week.filter((w) => w.date <= addDays(weekStart(today), 6)), todays = thisWeek.filter((w) => w.date === today);
@@ -285,9 +308,19 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     voiceOn: async () => await setting<boolean>('voice_off') !== true,
     setVoice: (on: boolean) => change(() => putSetting('voice_off', on ? null : true)),
 
+    // The language of the coach's voice in a workout.
+    coachLanguage: async (): Promise<Language> => { const l = await setting<string>('coach_language'); return isLanguage(l) ? l : 'en-IN'; },
+    setCoachLanguage: (l: Language) => change(() => putSetting('coach_language', l)),
+
     // null: not asked yet. The device's own permission is separate, and asked for after this.
     cameraOn: () => setting<boolean>('camera_on'),
     setCamera: (on: boolean) => change(() => putSetting('camera_on', on)),
+
+    // Short clips for a reel. null: not asked yet.
+    clipsOn: () => setting<boolean>('clips_on'),
+    setClips: (on: boolean) => change(() => putSetting('clips_on', on)),
+    getReel: async (id: string): Promise<ReelFacts | null> => (await reels()).find((r) => r.id === id) ?? null,
+    getBestWorkout: async (): Promise<ReelFacts | null> => { const all = await reels(), best = bestWorkout(all); return all.find((r) => r.id === best?.id) ?? null; },
 
     // Whether the user has read why the coach needs the microphone. The device's own answer is not enough: a browser says yes before asking.
     micExplained: async () => await setting<boolean>('mic_explained') === true,
@@ -384,6 +417,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       })];
     },
     saveCoachNote: (id: string, note: string) => change(() => db.run('UPDATE sessions SET coach_note = ?, updated_at = ? WHERE id = ?', [note, now(), id])),
+    // What the user said about the workout. It is never part of what the coach is told.
+    saveUserNote: (id: string, note: string | null) => change(() => db.run('UPDATE sessions SET user_note = ?, updated_at = ? WHERE id = ?', [note, now(), id])),
     // What the coach knows. Only the list from coachFacts() is ever sent anywhere.
     getFacts,
 

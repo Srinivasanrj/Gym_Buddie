@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { CameraSet } from '../src/cameraSet.ts';
 import type { Landmark } from '../src/engine.ts';
+import { CAMERA_PHRASES, setDone } from '../src/phrases.ts';
 import { repPhase, simulate } from '../src/sim.ts';
 
 const A = 16 / 9, FPS = 30;
@@ -106,4 +107,19 @@ test('a close camera without the feet or knees in the picture still counts, and 
     for (let i = 0; i < 16 * FPS; i++) set.frame(simulate('squat', repPhase(i / FPS, 2), { aspect: A }).map((p, k) => (hidden.includes(k) ? { ...p, visibility: 0.1 } : p)), A, i / FPS);
     assert.deepEqual([set.view.phase, set.view.reps, set.view.sure], ['count', 8, false]);
   }
+});
+test('remembers when each rep was, and how full it was, for the reel', () => {
+  const { set } = play(stand, { s: 9, reps: 3 }, { s: 3, reps: 1, depth: 1.15 }, { s: 11 });
+  assert.equal(set.marks.length, set.end!.reps);
+  assert.ok(set.marks.every((m, i) => m.size >= 1 && (!i || m.at > set.marks[i - 1].at)));
+  // The same when the user begins at once, before the position was checked.
+  const early = play({ s: 12, reps: 4 }, { s: 11 }).set;
+  assert.deepEqual([early.marks.length, early.repSeconds.length], [early.end!.reps, early.end!.reps]);
+});
+test('stops at 10 reps, also when the user goes on', () => {
+  const said: string[] = [], set = new CameraSet('squat', (x) => said.push(x), 10);
+  for (let i = 0; i < 40 * FPS; i++) set.frame(simulate('squat', i < 2 * FPS ? 0 : repPhase(i / FPS - 2, 3), { aspect: A }), A, i / FPS);
+  assert.deepEqual([set.end, set.view.reps, set.view.message, set.marks.length], [{ reps: 10, sure: true }, 10, 'Take rest', 10]);
+  assert.equal(said.at(-1), '9', 'the app itself then says: 10 reps. Take rest.');
+  assert.ok(CAMERA_PHRASES.includes(setDone(10)));
 });
