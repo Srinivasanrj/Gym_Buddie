@@ -14,4 +14,3 @@ export * from './progress.ts';
 export * from './choices.ts';
 export * from './speech.ts';
 export * from './reel.ts';
-export * from './plansheet.ts';

@@ -7,14 +7,14 @@ import { CAMERA_PHRASES } from '@coachmate/pose';
 import { GUIDE_PHRASES, languageOf } from '@coachmate/rules';
 import { WebSocket } from 'ws';
 import { SARVAM } from './config.ts';
-import type { Translate } from './more.ts';
+import type { Translate } from './reelvoice.ts';
 import type { Spend } from './usage.ts';
 
 const KEEP = fileURLToPath(new URL('../data/voice/', import.meta.url));
 const COMMON = new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES]);
 
 export type Speaker = { stored(text: string, language?: string): Promise<Uint8Array | null>; speak(text: string, spend: Spend, language?: string): Promise<ReadableStream<Uint8Array>> };
-// language: the one the user picked. An English line is put into it first, by Mayura.
+// language: the one the user picked. An English line is put into it first, by Sarvam Translate.
 export function speaker(key: string, { fetcher = fetch, dir = KEEP, translate }: { fetcher?: typeof fetch; dir?: string; translate?: Translate } = {}): Speaker {
   const place = (text: string, asked?: string) => { const language = asked ?? languageOf(text), own = SARVAM.voices[language], model = own ? SARVAM.models.speak : SARVAM.models.speakMore, voice = own ?? SARVAM.voiceMore; return { language, model, voice, file: join(dir, `${createHash('sha256').update(JSON.stringify([model, voice, language, text])).digest('hex')}.mp3`) }; };
   return {

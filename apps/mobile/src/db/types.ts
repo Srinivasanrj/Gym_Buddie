@@ -39,7 +39,7 @@ export type CheckIn = { id: string; itemId: string; noticed: 'reps' | 'rest'; va
 export type EndReason = 'finished' | 'ended_early' | SymptomId;
 export type Session = {
   id: string; workoutId: string; focus: Focus; kind: Workout['kind']; startedAt: number; endedAt: number | null; endReason: EndReason | null;
-  restUntil: number | null; restStarted: number | null; lightened: boolean; coachNote: string | null; userNote: string | null; checkIn: CheckIn | null; items: Item[];
+  restUntil: number | null; restStarted: number | null; lightened: boolean; coachNote: string | null; checkIn: CheckIn | null; items: Item[];
 };
 
 export type PastWorkout = { id: string; day: string; startedAt: number; minutes: number; focus: Focus; kind: Workout['kind']; sets: number; endReason: EndReason };

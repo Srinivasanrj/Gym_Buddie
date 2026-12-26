@@ -40,15 +40,6 @@ export const ACTIONS: Record<ActionId, readonly { step: Step; label: string }[]>
 };
 // The only ones the language model may choose from.
 export const AI_ACTIONS = ['none', 'today', 'lazy', 'busy', 'tired', 'plan', 'progress'] as const satisfies readonly ActionId[];
-export const ACTION_MEANINGS: Record<(typeof AI_ACTIONS)[number], string> = {
-  none: 'nothing fits',
-  today: 'go to today’s workout',
-  lazy: 'a voice-guided 10-minute home workout with no equipment',
-  busy: 'a voice-guided 3 minutes at a desk',
-  tired: 'choose between a light 5-minute stretch and a rest day. Use it when they are tired or unwell, and do not push them to train.',
-  plan: 'see the weekly routine',
-  progress: 'see their progress',
-};
 export type CoachReply = { reply: string; action: ActionId; urgent: boolean };
 export const isAiAction = (x: unknown): x is (typeof AI_ACTIONS)[number] => (AI_ACTIONS as readonly unknown[]).includes(x);
 
@@ -79,7 +70,7 @@ export function replyProblem(text: string, facts: readonly string[]): string | n
 
 export type FactInput = {
   goal: string; experience: string; units: string; injuries: string[]; equipment: string[]; gentle: boolean;
-  weekday: string; today: string; week: { done: number; planned: number }; next: string | null; recent: string[]; weights: string[]; causes: string[];
+  weekday: string; today: string; week: { done: number; planned: number }; next: string | null; recent: string[]; weights: string[]; causes: string[]; notes?: string[];
 };
 // Everything the AI service is told about the user. The user can read this exact list first.
 // Left out on purpose: name, age, height, body weight, measurements, photos and health answers.
@@ -95,6 +86,7 @@ export function coachFacts(f: FactInput): string[] {
     ...f.recent.map((r) => `Recent workout: ${r}`),
     ...f.weights.map((w) => `Weight rule: ${w}`),
     ...f.causes.map((c) => `Reason the user gave for a hard day: ${c}`),
+    ...(f.notes ?? []).map((n) => `The user's own note after a workout, not a weight rule. ${n}`),
   ].filter((x) => x !== null);
 }
 

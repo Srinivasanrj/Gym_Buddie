@@ -7,10 +7,10 @@ export const COACH_URL: string | null = process.env.EXPO_PUBLIC_COACH_URL || (de
 
 // Asks the coach server for something, and gives up after a while. A workout never waits for this.
 type Options = { workout?: string | null; seconds: number };
-export const askServer = <T>(path: '/plan' | '/summary' | '/speak' | '/caption' | '/dub', body: object, options: Options) => post<T>(path, JSON.stringify(body), 'application/json', options);
+export const askServer = <T>(path: '/plan' | '/summary' | '/speak' | '/steps' | '/caption' | '/dub', body: object, options: Options) => post<T>(path, JSON.stringify(body), 'application/json', options);
 // A sound or a picture the user chose to send.
-export const sendFile = <T>(path: '/note' | '/scan', bytes: ArrayBuffer, type: string, options: Options) => post<T>(path, bytes, type, options);
-async function post<T>(path: string, body: string | ArrayBuffer, type: string, { workout, seconds }: Options): Promise<T> {
+export const sendFile = <T>(path: '/note' | '/import', bytes: Uint8Array<ArrayBuffer>, type: string, options: Options) => post<T>(path, bytes, type, options);
+async function post<T>(path: string, body: string | Uint8Array<ArrayBuffer>, type: string, { workout, seconds }: Options): Promise<T> {
   if (!COACH_URL) throw new Error('There is no coach server.');
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), seconds * 1000);
   try {

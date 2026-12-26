@@ -5,6 +5,7 @@ import { View } from 'react-native';
 import { Back } from '../../features/Back';
 import { CoachChoices } from '../../features/CoachChoices';
 import { GymTime } from '../../features/GymTime';
+import { ImportPlan } from '../../features/ImportPlan';
 import { useLoad } from '../../features/useLoad';
 import type { Workout } from '../../db/types';
 import { today, useUser } from '../../state';
@@ -35,6 +36,7 @@ export default function Routine() {
         <T dim>After 3 workouts on the same weekday, I use the time you really start.</T>
       </Card>
       {user.urgent === null && <CoachChoices onSheet={setSheet} onChanged={() => setVersion((n) => n + 1)} />}
+      {user.urgent === null && <ImportPlan onSheet={setSheet} onChanged={() => setVersion((n) => n + 1)} />}
       {data?.weeks.map((week) => (
         <View key={week.title} style={{ gap: 12 }}>
           <T size="heading">{week.title}</T>

@@ -11,10 +11,11 @@ export const USAGE_FILE = fileURLToPath(new URL('../data/usage.jsonl', import.me
 
 export function rupees(u: Used, price = SARVAM.rupees): number {
   const cached = Math.min(u.cached ?? 0, u.input ?? 0);
-  const tokens = price.own[u.model] ?? price.perMillion;
+  if (u.model === SARVAM.models.sort) return ((u.input ?? 0) * price.prismPerMillion) / 1e6;
+  const tokens = u.model.startsWith('glm') ? price.glm : price.perMillion;
   return (((u.input ?? 0) - cached) * tokens.input + cached * tokens.cached + (u.output ?? 0) * tokens.output) / 1e6
-    + ((u.audioSeconds ?? 0) / 60) * (price.ownMinutes[u.model] ?? price.perAudioMinute) + ((u.characters ?? 0) / 1000) * (price.ownCharacters[u.model] ?? price.perThousandCharacters)
-    + (u.pages ?? 0) * price.perPage + ((u.dubSeconds ?? 0) / 60) * price.perDubMinute;
+    + ((u.audioSeconds ?? 0) / 60) * (u.model === 'dictate' ? price.dictatePerMinute : price.perAudioMinute) + ((u.characters ?? 0) / 1000) * (u.model === 'bulbul:v3' ? price.bulbulV3PerThousand : price.perThousandCharacters) + (u.pages ?? 0) * price.perPage
+    + ((u.dubSeconds ?? 0) / 60) * price.perDubMinute;
 }
 // The app sends the random id of the open workout. Anything else counts as "no workout".
 export const workoutId = (x: unknown) => (typeof x === 'string' && /^[0-9a-f-]{36}$/i.test(x) ? x : 'no workout');
