@@ -1,7 +1,9 @@
 # Bigger model: MM-Fit's real people, plus 3D movements by SportsReflector (CC BY 4.0) for exercises MM-Fit does not have.
-import numpy as np,torch,torch.nn as nn,time,sys; import common; from common import W,TRAIN,VAL,TEST,SWAP; import train as T
+import numpy as np,torch,torch.nn as nn,time,sys; import common; from common import W,TRAIN,VAL,TEST,SWAP; import train as T,webcam
+from made import MADE
 from moves import body
-NEW=['leg_press','leg_curl','leg_extension','chest_press','pulldown','cable_row','deadlift','bench_press','glute_bridge','plank','calf_raise','pullup','dip','pushdown','rear_fly','front_raise','chest_fly','russian_twist','mountain_climber']
+NEW=['leg_press','leg_curl','leg_extension','chest_press','pulldown','cable_row','deadlift','bench_press','glute_bridge','plank','calf_raise','pullup','dip','pushdown','rear_fly','front_raise','chest_fly','russian_twist','mountain_climber',
+ 'dead_bug','snow_angel','knee_lift','march','walk','neck_turn','back_turn','hip_stretch','pull_apart','desk_push_up'] # this line: only from made.py
 ALL=common.CLASSES+NEW; K=len(ALL); ix=ALL.index
 SR={'squats':'barbell-squat barbell-front-squat db-goblet-squat bw-squat db-sumo-squat machine-hack-squat','pushups':'bw-pushup','dumbbell_shoulder_press':'barbell-ohp db-shoulder-press machine-shoulder-press','lunges':'bw-lunge db-lunge db-bulgarian-split-squat barbell-bulgarian-split-squat','dumbbell_rows':'barbell-row db-row','situps':'db-weighted-situp','tricep_extensions':'db-overhead-extension','bicep_curls':'db-curl db-hammer-curl db-zottman-curl cable-curl-bar db-incline-curl','lateral_shoulder_raises':'db-lateral-raise cable-lateral-raise',
 'leg_press':'machine-leg-press','leg_curl':'machine-seated-leg-curl machine-lying-leg-curl','leg_extension':'machine-leg-extension','chest_press':'machine-chest-press','pulldown':'machine-lat-pulldown-wide','cable_row':'cable-seated-row','deadlift':'barbell-deadlift barbell-rdl db-romanian-deadlift barbell-sumo-deadlift','bench_press':'barbell-bench barbell-incline-bench barbell-close-grip-bench db-incline-press db-close-grip-press','glute_bridge':'db-glute-bridge db-hip-thrust','plank':'PLANK','calf_raise':'db-calf-raises','pullup':'bw-pullup','dip':'bw-dip','pushdown':'cable-pushdown-bar','rear_fly':'db-reverse-fly db-rear-delt-fly','front_raise':'db-front-raise','chest_fly':'db-chest-fly cable-chest-fly-high-low','russian_twist':'db-russian-twist','mountain_climber':'bw-mountain-climber',
@@ -21,7 +23,8 @@ def clip(s):
         _,w,t=body(s); g=np.linspace(t[0],t[-1],N,endpoint=False); w=np.stack([[np.interp(g,t,w[:,j,k]) for k in range(3)] for j in range(13)]).transpose(2,0,1)
         k=np.array([1,2,3,2,1])/9; w=np.stack([np.roll(w,i-2,0)*k[i] for i in range(5)]).sum(0) # takes out single-picture glitches
     return np.stack([w[...,0],w[...,2],-w[...,1]],-1).astype(np.float32)
-def pack(M): L=[(clip(s),ix(c),s) for c,v in M.items() for s in v.split()]; return torch.from_numpy(np.stack([l[0] for l in L])),torch.tensor([l[1] for l in L]),[l[2] for l in L]
+def pack(M,made=True):
+    L=[(clip(s),ix(c),s) for c,v in M.items() for s in v.split()]+([(f()[0],ix(c),'made '+c) for c,v in MADE.items() for f in v] if made else []); return torch.from_numpy(np.stack([l[0] for l in L])),torch.tensor([l[1] for l in L]),[l[2] for l in L]
 def shape(x): # another body: other limb lengths, another range of movement
     B=len(x); r=lambda a,b:(a+(b-a)*torch.rand(B))[:,None,None]
     m=x.mean(1,keepdim=True); x=m+(x-m)*(.75+.4*torch.rand(B,1,1,1)); hc=(x[:,:,7:8]+x[:,:,8:9])/2; sc=(x[:,:,1:2]+x[:,:,2:3])/2; o=x.clone(); tor,arm,fo,leg,shin,sw,hw=[r(.85,1.18) for _ in range(7)]
@@ -31,14 +34,17 @@ def shape(x): # another body: other limb lengths, another range of movement
         o[:,:,7+k]=hc[:,:,0]+(x[:,:,7+k]-hc[:,:,0])*hw; o[:,:,9+k]=o[:,:,7+k]+(x[:,:,9+k]-x[:,:,7+k])*leg; o[:,:,11+k]=o[:,:,9+k]+(x[:,:,11+k]-x[:,:,9+k])*shin
     o[:,:,0]=S+(x[:,:,0]-sc[:,:,0]); return o
 def srbatch(P,c,aug=True,yaw=None):
-    B=len(c); st=torch.rand(B)*N; sp=torch.rand(B)*1.1+.6 if aug else torch.ones(B); g=(st[:,None]+torch.arange(W)[None]*sp[:,None])%N; i=g.long(); f=(g-i)[...,None,None]; x=P[c[:,None],i]*(1-f)+P[c[:,None],(i+1)%N]*f
-    x=shape(x); x=T.view(x,torch.rand(B)*6.2832 if yaw is None else torch.full((B,),yaw),torch.rand(B)*.7-.2 if aug else torch.full((B,),.1))
+    B=len(c); st=torch.rand(B)*N; sp=torch.rand(B)*1.1+.6 if aug else torch.ones(B); still=(torch.rand(B)<.35)*torch.rand(B)*W*.5*float(aug); g=(st[:,None]+(torch.arange(W)[None]-still[:,None]).clamp(min=0)*sp[:,None])%N; i=g.long(); f=(g-i)[...,None,None]; x=P[c[:,None],i]*(1-f)+P[c[:,None],(i+1)%N]*f
+    x=shape(x); near=None
+    if aug: near,inside=webcam.sample(x); far=torch.rand(B)<.35
+    x=T.view(x,torch.rand(B)*6.2832 if yaw is None else torch.full((B,),yaw),torch.rand(B)*.7-.2 if aug else torch.full((B,),.1))
+    if aug: x=torch.where(far[:,None,None,None],x,near)
     size=(x.amax(2)-x.amin(2)).norm(dim=-1).mean(1)[:,None,None,None]; m=torch.ones(B,W,13)
     if aug:
         a=(torch.rand(B)-.5)*.25; cc,n=a.cos()[:,None,None],a.sin()[:,None,None]; x=torch.stack([x[...,0]*cc-x[...,1]*n,x[...,0]*n+x[...,1]*cc],-1)*(1+(torch.rand(B,1,1,2)-.5)*.2)
-        x=x+torch.randn(B,1,13,2)*.02*size+torch.randn_like(x)*.012*size; q=torch.rand(B)<.5; y=x[q][:,:,SWAP]; y[...,0]*=-1; x[q]=y
+        x=x+torch.randn(B,1,13,2)*.02*size+torch.randn_like(x)*(.006+.016*torch.rand(B,1,1,1))*size; q=torch.rand(B)<.5; y=x[q][:,:,SWAP]; y[...,0]*=-1; x[q]=y
         m=(torch.rand(B,1,13)>.08*(torch.rand(B,1,1)<.6)).float().expand(B,W,13).clone(); s=torch.rand(B)
-        m[s<.12]*=torch.tensor([1.]+[1,0]*6); m[(s>.12)&(s<.24)]*=torch.tensor([1.]+[0,1]*6); m[(s>.24)&(s<.3),:,11:]=0; m[...,7:9]=1
+        m[s<.12]*=torch.tensor([1.]+[1,0]*6); m[(s>.12)&(s<.24)]*=torch.tensor([1.]+[0,1]*6); m[(s>.24)&(s<.3),:,11:]=0; m=torch.where(far[:,None,None],m,m*inside); m[...,7:9]=1
     else: x=x+torch.randn_like(x)*.008*size
     return T.norm(x,m).flatten(2).transpose(1,2)
 class Net(nn.Module):
@@ -49,11 +55,11 @@ class Net(nn.Module):
 if __name__=='__main__':
     if 'final' in sys.argv: # the variations kept for testing are now used too, except two with broken tracking
         for k,v in HELD.items(): SR[k]+=' '+' '.join(x for x in v.split() if x not in ('barbell-decline-bench','machine-smith-hip-thrust'))
-    E=int(sys.argv[1]); torch.manual_seed(2); torch.set_num_threads(4); t0=time.time(); P,C,names=pack(SR); TR,VA=T.load(TRAIN,5),T.load(VAL,8); n=len(TR[2]); print('clips',len(names),'windows',n,'classes',K,flush=True)
+    E=int(sys.argv[1]); torch.manual_seed(2); torch.set_num_threads(5); t0=time.time(); P,C,names=pack(SR); TR,VA=T.load(TRAIN,5,True,rest=1.),T.load(VAL,8); n=len(TR[2]); print('clips',len(names),'windows',n,'classes',K,flush=True)
     by=[torch.where(C==k)[0] for k in range(K)]; new=[ix(c) for c in NEW]; old=[k for k in range(11) if len(by[k])]
     def pick(b): # which 3D clips to show: mostly the new exercises
-        r=torch.rand(b); k=torch.where(r<.72,torch.tensor(new)[torch.randint(len(new),(b,))],torch.where(r<.86,torch.tensor(old)[torch.randint(len(old),(b,))],torch.zeros(b,dtype=torch.long))); return torch.stack([by[q][torch.randint(len(by[q]),(1,))[0]] for q in k.tolist()])
-    net=Net(); print('params',sum(p.numel() for p in net.parameters())); bs,bn=224,192; opt=torch.optim.AdamW(net.parameters(),2e-3,weight_decay=1e-2); sch=torch.optim.lr_scheduler.OneCycleLR(opt,3e-3,total_steps=E*(n//bs)); L=nn.CrossEntropyLoss(label_smoothing=.05)
+        r=torch.rand(b); k=torch.where(r<.72,torch.tensor(new)[torch.randint(len(new),(b,))],torch.where(r<.84,torch.tensor(old)[torch.randint(len(old),(b,))],torch.zeros(b,dtype=torch.long))); return torch.stack([by[q][torch.randint(len(by[q]),(1,))[0]] for q in k.tolist()])
+    net=Net(); print('params',sum(p.numel() for p in net.parameters())); bs,bn=224,224; opt=torch.optim.AdamW(net.parameters(),2e-3,weight_decay=1e-2); sch=torch.optim.lr_scheduler.OneCycleLR(opt,3e-3,total_steps=E*(n//bs)); L=nn.CrossEntropyLoss(label_smoothing=.05)
     for e in range(E):
         net.train(); tot=0
         for j in torch.randperm(n)[:n//bs*bs].split(bs):

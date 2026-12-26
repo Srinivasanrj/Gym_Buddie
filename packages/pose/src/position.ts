@@ -1,5 +1,6 @@
 // Camera position check: bad angles and distances are a main cause of wrong corrections.
-import { EXERCISES, lean, mid, PoseReader, type ExerciseId, type Landmark } from './engine.ts';
+import { JOINTS, PART_NAMES, RULES, type CountId } from './counter.ts';
+import { EXERCISES, lean, mid, MIN_VISIBILITY, PoseReader, type ExerciseId, type Landmark } from './engine.ts';
 
 const HOLD = 1.5;         // seconds the position must stay good
 const SIDE_MAX = 0.45;    // shoulder width / torso length when side-on; about 0.7 when facing the camera
@@ -19,26 +20,43 @@ export const MOVING = [SAY.STILL, SAY.TALL]; // also said in the middle of a rep
 export const MESSAGES = Object.values(SAY);
 
 export class PositionCheck {
-  private readonly id: ExerciseId;
-  private readonly reader: PoseReader;
+  private readonly id: CountId;
+  private readonly reader: PoseReader | null;
+  private slow: number[] | null = null; // where the joints have been lately
+  private last = 0;
   private since: number | null = null;
 
-  constructor(id: ExerciseId) {
+  constructor(id: CountId) {
     this.id = id;
-    this.reader = new PoseReader(id);
+    this.reader = id in EXERCISES ? new PoseReader(id as ExerciseId) : null;
   }
 
   // Returns what to fix, or passed once the position has been good for a moment.
   update(landmarks: readonly Landmark[] | null, aspect: number, t: number): { passed: boolean; problem: string | null } {
-    const problem = this.problem(landmarks, aspect);
+    const problem = this.reader ? this.problem(landmarks, aspect, this.reader) : this.simple(landmarks, aspect, t);
     if (problem) this.since = null;
     else this.since ??= t;
     return { passed: this.since !== null && t - this.since >= HOLD, problem };
   }
 
-  private problem(landmarks: readonly Landmark[] | null, aspect: number): string | null {
-    const ex = EXERCISES[this.id];
-    const { pose, message } = this.reader.read(landmarks, aspect);
+  // For exercises without form rules, also lying or on a machine: in the picture, big enough and still.
+  private simple(landmarks: readonly Landmark[] | null, aspect: number, t: number): string | null {
+    if (!landmarks) return 'Step into view of the camera';
+    const { needs, both } = RULES[this.id], sees = (i: number) => landmarks[i].visibility >= MIN_VISIBILITY, sides = ([0, 1] as const).filter((s) => needs.every((j) => sees(JOINTS[j][s])));
+    if (sides.length < (both ? 2 : 1)) return `I can't see your ${needs.filter((j) => !JOINTS[j].some(sees)).map((j) => PART_NAMES[j]).join(', ') || 'whole body'}. Move back or turn the camera.`;
+    const points = sides.flatMap((s) => needs.map((j) => landmarks[JOINTS[j][s]])), xs = points.map((p) => p.x), ys = points.map((p) => p.y);
+    const left = Math.min(...xs), right = Math.max(...xs), top = Math.min(...ys), bottom = Math.max(...ys), size = Math.hypot((right - left) * aspect, bottom - top);
+    if (left < 0.02 || right > 0.98 || top < 0.02 || bottom > 0.98) return SAY.EDGE;
+    if (size < 0.15) return SAY.CLOSER;
+    const all = [...xs.map((x) => x * aspect), ...ys], k = 1 - Math.exp(-Math.max(0, t - this.last) / 0.6), old = this.slow?.length === all.length ? this.slow : all;
+    this.last = t;
+    this.slow = old.map((v, i) => v + (all[i] - v) * k);
+    return all.some((v, i) => Math.abs(v - this.slow![i]) > size * 0.12) ? SAY.STILL : null;
+  }
+
+  private problem(landmarks: readonly Landmark[] | null, aspect: number, reader: PoseReader): string | null {
+    const ex = EXERCISES[this.id as ExerciseId];
+    const { pose, message } = reader.read(landmarks, aspect);
     if (!pose) return message ?? 'Step into view of the camera';
     const both = ex.view === 'front' || ex.bothSides;
     const points = ex.joints.flatMap((j) => (both ? [pose.l[j], pose.r[j]] : [pose.s[j]]));

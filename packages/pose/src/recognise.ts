@@ -1,26 +1,29 @@
 // Says which exercise someone is doing, from the last 3 seconds of body positions. Runs on the device.
-// Two small networks trained for this app. The proven one knows 10 exercises and is used in workouts. The bigger one knows 29, and only the camera test uses it. See "Exercise model" in the README.
+// Two small networks trained for this app. The proven one knows 10 exercises and is used in workouts. The bigger one knows 39. The camera test uses it, and workouts use it for exercises the first one does not know. See "Exercise model" in the README.
 import * as PROVEN_MODEL from './exerciseModel.ts';
 import * as ALL_MODEL from './exerciseModelAll.ts';
 import type { ExerciseId, Landmark } from './engine.ts';
 
 export const KINDS = ['none', 'squat', 'pushup', 'press', 'lunge', 'row', 'situp', 'triceps', 'curl', 'raise', 'jack',
-  'legPress', 'legCurl', 'legExtension', 'chestPress', 'pulldown', 'cableRow', 'deadlift', 'bench', 'bridge', 'plank', 'calf', 'pullup', 'dip', 'pushdown', 'rearFly', 'frontRaise', 'fly', 'twist', 'climber'] as const;
+  'legPress', 'legCurl', 'legExtension', 'chestPress', 'pulldown', 'cableRow', 'deadlift', 'bench', 'bridge', 'plank', 'calf', 'pullup', 'dip', 'pushdown', 'rearFly', 'frontRaise', 'fly', 'twist', 'climber',
+  'deadBug', 'snowAngel', 'kneeLift', 'march', 'walk', 'neckTurn', 'backTurn', 'hipStretch', 'pullApart', 'deskPushup'] as const;
 export type Kind = (typeof KINDS)[number];
 export const KIND_NAMES: Record<Exclude<Kind, 'none'>, string> = {
   squat: 'Squat', pushup: 'Push-up', press: 'Shoulder press', lunge: 'Lunge', row: 'Dumbbell row',
   situp: 'Sit-up', triceps: 'Triceps extension', curl: 'Bicep curl', raise: 'Side raise', jack: 'Jumping jack',
   legPress: 'Leg press', legCurl: 'Leg curl', legExtension: 'Leg extension', chestPress: 'Chest press machine', pulldown: 'Lat pulldown', cableRow: 'Seated cable row', deadlift: 'Deadlift', bench: 'Bench press', bridge: 'Glute bridge', plank: 'Plank',
   calf: 'Calf raise', pullup: 'Pull-up', dip: 'Dip', pushdown: 'Triceps pushdown', rearFly: 'Rear fly', frontRaise: 'Front raise', fly: 'Chest fly', twist: 'Russian twist', climber: 'Mountain climber',
+  deadBug: 'Dead bug', snowAngel: 'Reverse snow angel', kneeLift: 'Seated knee lift', march: 'March in place', walk: 'Walking', neckTurn: 'Neck turn', backTurn: 'Seated back turn', hipStretch: 'Hip stretch', pullApart: 'Band pull-apart', deskPushup: 'Desk push-up',
 } satisfies Record<ExerciseId, string> & Record<string, string>;
 
-// Checked on real people. The others were learned from 3D animations only.
+// Checked on real people. The others were learned from 3D animations, and the last ten from movements made from the app's own exercise steps.
 const PROVEN: readonly Kind[] = KINDS.slice(0, 11);
 export const proven = (kind: Kind | null) => kind !== null && PROVEN.includes(kind);
 
 const POINTS = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
 export const FRAMES = 45, RATE = 15, INPUTS = POINTS.length * 3;
-const BIGGEST_GAP = 0.35; // seconds without a picture before the last 3 seconds are not used
+const BIGGEST_GAP = 0.6; // seconds without a picture before the last 3 seconds are not used
+const FIRST_LOOK = 1; // seconds of movement before the first look. The time before that counts as standing still
 
 // Base64 to bytes, without relying on what a browser or phone offers.
 function unpack(text: string): Uint8Array {
@@ -76,30 +79,21 @@ export function classify(input: Float32Array, every = false): number[] {
   return e.map((v) => v / total);
 }
 
-// What was done in a video, in order, from all the exercises. Times are in seconds.
-export function spot(frames: readonly { landmarks: readonly Landmark[]; t: number }[], aspect: number): { kind: Exclude<Kind, 'none'>; from: number; to: number }[] {
-  const eyes = new Recogniser(1, true), out: ReturnType<typeof spot> = [];
-  for (const f of frames) if (eyes.frame(f.landmarks, aspect, f.t) && eyes.kind && eyes.kind !== 'none') {
-    const before = out[out.length - 1];
-    if (before?.kind === eyes.kind && f.t - before.to < 5) before.to = f.t;
-    else out.push({ kind: eyes.kind, from: Math.max(0, f.t - 5), to: f.t }); // it takes about 5 seconds to be sure
-  }
-  return out;
-}
-
 type Seen = { t: number; xy: Float32Array; ok: Uint8Array };
-// Only a clear answer that stays the same is given; anything else is null, meaning "not sure".
-export const SURE = { share: 0.8, times: 3 };
+// Looks are 0.2 seconds apart. What counts is the average of the last few. Once given, an answer stays for `hold` seconds, so one unsure look does not make it blink.
+export const SURE = { share: 0.85, looks: 4, hold: 1 }, MAYBE = { share: 0.6, looks: 3 };
 export class Recogniser {
-  kind: Kind | null = null;      // what the user is doing now, once it is clear
-  share = 0;                     // how sure the last look was
+  kind: Kind | null = null;      // what the user is doing now, once it is clear; null means "not sure"
+  maybe: Kind | null = null;     // an early guess, often in the first rep. Only to show, marked as a guess: never act on it
   private past: Seen[] = [];
   private looked = -Infinity;
-  private same: { kind: Kind; times: number } = { kind: 'none', times: 0 };
+  private sure = -Infinity;
+  private guessed = -Infinity;
+  private recent: number[][] = [];
   private readonly every: number;
   private readonly all: boolean;
 
-  constructor(every = 1, all = false) { this.every = every; this.all = all; } // seconds between two looks, and whether to use the bigger network
+  constructor(every = 0.2, all = false) { this.every = every; this.all = all; } // seconds between two looks, and whether to use the bigger network
 
   // Returns true when it took a new look.
   frame(landmarks: readonly Landmark[], aspect: number, t: number): boolean {
@@ -107,20 +101,25 @@ export class Recogniser {
     if (before && t <= before.t) return false;
     if (before && t - before.t > BIGGEST_GAP) this.reset();
     const xy = new Float32Array(POINTS.length * 2), ok = new Uint8Array(POINTS.length);
-    POINTS.forEach((p, i) => { const l = landmarks[p]; xy[2 * i] = l.x * aspect; xy[2 * i + 1] = l.y; ok[i] = l.visibility >= 0.5 ? 1 : 0; });
+    POINTS.forEach((p, i) => { const l = landmarks[p]; xy[2 * i] = l.x * aspect; xy[2 * i + 1] = l.y; ok[i] = l.visibility >= 0.5 || p === 23 || p === 24 ? 1 : 0; }); // everything is measured from the hips, so they are always used, as in training
     this.past.push({ t, xy, ok });
     const need = (FRAMES - 1) / RATE;
     while (this.past.length > 2 && this.past[1].t <= t - need) this.past.shift();
-    if (this.past[0].t > t - need || t - this.looked < this.every) return false;
+    if (this.past[0].t > t - FIRST_LOOK || t - this.looked < this.every) return false;
     this.looked = t;
-    const shares = classify(this.input(t), this.all), best = shares.indexOf(Math.max(...shares)), kind = KINDS[best];
-    this.share = shares[best];
-    if (this.share < SURE.share) this.same = { kind: 'none', times: 0 };
-    else this.same = { kind, times: this.same.kind === kind ? this.same.times + 1 : 1 };
-    this.kind = this.same.times >= SURE.times ? this.same.kind : null;
+    this.recent = [classify(this.input(t), this.all), ...this.recent].slice(0, SURE.looks);
+    const kind = this.clear(SURE), maybe = this.clear(MAYBE);
+    if (kind) { this.kind = kind; this.sure = t; } else if (t - this.sure > SURE.hold) this.kind = null;
+    if (maybe) { this.maybe = maybe; this.guessed = t; } else if (t - this.guessed > SURE.hold) this.maybe = null;
     return true;
   }
-  reset() { this.past = []; this.looked = -Infinity; this.same = { kind: 'none', times: 0 }; this.kind = null; this.share = 0; }
+  reset() { this.past = []; this.recent = []; this.looked = this.sure = this.guessed = -Infinity; this.kind = this.maybe = null; }
+
+  private clear({ share, looks }: { share: number; looks: number }): Kind | null {
+    if (this.recent.length < looks) return null;
+    const total = this.recent[0].map((_, k) => this.recent.slice(0, looks).reduce((sum, shares) => sum + shares[k], 0)), most = Math.max(...total);
+    return most / looks >= share ? KINDS[total.indexOf(most)] : null;
+  }
 
   // The same preparation as in training: centred on the hips, in body sizes, with hidden points left out.
   private input(end: number): Float32Array {

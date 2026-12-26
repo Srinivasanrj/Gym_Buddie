@@ -72,8 +72,8 @@ but a name said aloud cannot be taken out before Sarvam hears it. Counting, weig
 
 ### The camera
 
-In a workout, the camera counts goblet squats, bodyweight squats, push-ups, bicep curls, dumbbell shoulder presses, reverse lunges and one-arm dumbbell rows. It checks where you stand, counts aloud, notices when
-the set is over and saves it. If it could not see the whole set, it asks. On a slow or hot device it warns and asks too, and at 15% battery it asks before starting.
+In a workout, the camera counts every exercise that has reps. It checks where you stand, counts aloud, notices when
+the set is over and saves it. If it could not see the whole set, or the exercise was not yet checked on real people, it asks if the number is right. On a slow or hot device it warns and asks too, and at 15% battery it asks before starting.
 You can always count by hand or use **Fix last set**.
 It only runs during a set. Nothing is recorded, and no picture leaves the device.
 
@@ -83,18 +83,35 @@ browser and `apps/mobile/plugins/no-usage-reports.js` for Android. The first scr
 Browsers only allow the camera on `localhost` or an `https` address.
 
 **Exercise model.** A small network (94,000 numbers, 96 KB, about 3 ms a look on a computer) looks at the last 3 seconds of body positions and says which exercise it sees. It runs on the device.
-It knows squat, push-up, shoulder press, lunge, dumbbell row, bicep curl, sit-up, triceps extension, side raise and jumping jack. It needs about 4 seconds and 3 equal answers.
+It knows squat, push-up, shoulder press, lunge, dumbbell row, bicep curl, sit-up, triceps extension, side raise and jumping jack. It looks 5 times a second. First it shows a guess, such as "Maybe: Squat". Once the average of 4 looks is at least 85% sure, it gives the name. Only a sure name is acted on. Curls with one arm are often not named.
 If you do another exercise from today's workout, it asks once whether to switch. If you start without waiting, the reps before that still count.
-A second, bigger network (138,000 numbers, 137 KB) also knows 19 **new names that are not checked on real people yet**: leg press, leg curl, leg extension, chest press machine, lat pulldown, seated cable row, deadlift, bench press, glute bridge, plank, calf raise, pull-up, dip, triceps pushdown, rear fly, front raise, chest fly, Russian twist and mountain climber. They were learned from 3D animations of one body ([SportsReflector](https://sportsreflector.com/animations), CC BY 4.0, changed for training; plank from a drawn pose). Only the camera test uses it, and marks them "new". Workouts keep the first network, because the bigger one was slightly less sure of the 10 proven exercises: also 90 of 90 sets, but 1 false name in 92 minutes of rest. In a test on variations of the same animations, deadlift, glute bridge, dip and pushdown were recognised well, pull-up, pulldown and front raise partly, and chest press, rear fly and chest fly not.
-It does not know the treadmill, dead bug, stretches and other exercises in the app, and may give them a wrong name. The plan stays in charge.
+A second, bigger network (140,000 numbers) also knows 29 **new names that are not checked on real people yet**. 19 were learned from 3D animations of one body ([SportsReflector](https://sportsreflector.com/animations), CC BY 4.0, changed for training; plank from a drawn pose): leg press, leg curl, leg extension, chest press machine, lat pulldown, seated cable row, deadlift, bench press, glute bridge, plank, calf raise, pull-up, dip, triceps pushdown, rear fly, front raise, chest fly, Russian twist and mountain climber. 10 were learned from movements built from the app's own exercise steps (`training/made.py`), because there are no open recordings: dead bug, reverse snow angel, seated knee lift, march in place, walking, neck turn, seated back turn, hip stretch, band pull-apart and desk push-up. The camera test marks them "new". Workouts use this network only for exercises the first one does not know. It does not know the shoulder blade squeeze, because that movement is too small to see.
+
+**Counting.** Every exercise with reps has its own counting rule (`packages/pose/src/counter.ts`): 23 of the 30 exercises in the app, and 33 of the 39 names. The other 7 exercises in the app are timed. Ten rules were checked on real people. For the others the app always asks "I counted 10. Is that right?". Calf raise is the weakest, because the movement is so small.
+The camera test, "Which exercise", names what it sees and counts it, including the reps done before the name was clear.
+The feet do not have to be in the picture for squats, chair squats and lunges: then the height of the shoulders is used. Hips and arms may be just below the edge. A workout starts counting after two reps in a row, even if the place is not perfect. In these cases the app asks about the number.
+For dead bug and seated knee lift every leg counts, as with lunges. A mountain climber counts once for both legs.
 
 Measured on 3 workouts that were not used for training (MM-Fit; see `training/README.md`):
 
 | | Result |
 | --- | --- |
 | Exercise recognised | 90 of 90 sets, no wrong names |
-| False names while resting | 0 in 92 minutes |
+| Sure within the first rep | 83% of sets, and all by the second |
+| The same, with imitated webcams: close, low, from the side, legs out of view | 77 to 81%, and 97 to 99% by the second |
+| False names while resting | 2 in 95 minutes. With an imitated close camera and no legs in view: 14 |
 | From real video of one of them, with the app's own body tracker | 30 of 30 sets recognised. 180 of 180 reps counted during 18 sets, and 1 extra rep after 3 of the sets, while getting up or putting weights down |
+
+Naming and counting together, without being told the exercise:
+
+| | Right name | Exact count | Within 1 rep |
+| --- | --- | --- | --- |
+| The same 3 workouts, 90 sets of 10 exercises | 100% | 93% | 100% |
+| Real video of one of them, 30 sets | 100% | 97% | 100% |
+| Animations the counting rules were not chosen on, 108 films of 17 exercises (drawn, not real people) | 98% | 77% | 85% |
+
+The last row is easier than real life for the names, because the network was trained on those animations. Machine chest flies, dips and curtsy lunges were counted worst.
+For the names, the bigger network was sure within the first rep in 78 to 83% of real sets, always by the second, and gave 1 to 6 false names in 95 minutes of rest.
 
 These people trained in one room with one camera. A real gym, with other people, machines and other angles, will be worse. It has not been tested there.
 On the 15 to 18 workouts used for choosing the counting rules, push-ups were the weakest: from the front 17 of 559 reps were wrong.
@@ -110,7 +127,7 @@ these need a new development build. Each set stores who chose the weight, how su
 **The accuracy in a real gym is not known yet.** Weight reading has only been tested with drawn dumbbells.
 Of 52 clear drawings 45 were read fully, and none was read wrong without a question. Of 52 hard ones (small, blurred or tilted) only 13 were read fully, and 1 was read wrong
 without a question. That is for single pictures; the app needs 4 that agree. To measure it, open Profile,
-Settings, **Test the camera**. Choose which exercise, one of the six counted movements, or reading weights. It works live, with gym videos for exercises and with photos for weights, and compares the result with yours. It passes with 15 or more
+Settings, **Test the camera**. Choose which exercise, one of six movements, or reading weights. It works live, with gym videos for exercises and with photos for weights, and compares the result with yours. It passes with 15 or more
 pictures a second, the body fully visible 90% of the time, and at most 1 rep miscounted. The test is in development
 builds, and in web builds made with `EXPO_PUBLIC_CAMERA_TEST=1`.
 

@@ -83,8 +83,8 @@ function limb(a: Limb, b: Limb, k: number, from: P, one: number, two: number): [
   return [go(from, straight + a.bend * open, one), go(from, straight, far)];
 }
 
-export type Joints = { hip: P; shoulder: P; head: P; hand: P; hand2: P | null; ankle: P; ankle2: P | null };
-type Drawing = { shapes: Shape[]; joints: Joints };
+export type Joints = { hip: P; shoulder: P; head: P; elbow: P; elbow2: P | null; hand: P; hand2: P | null; knee: P; knee2: P | null; ankle: P; ankle2: P | null };
+type Drawing = { shapes: Shape[]; joints: Joints; toe: P };
 
 // The figure at a moment in time.
 export function figure(id: string, time: number): Drawing {
@@ -98,12 +98,12 @@ export function figure(id: string, time: number): Drawing {
 
   if (m.view === 'front' || m.view === 'back') {
     const hip = at, shoulder = go(hip, num('torso', -90), L.torso), wide = num('wide', 19), reach = num('reach', 1), face = num('turn', 0), seated = id === 'seated-back-turn';
-    const hands: P[] = [], ankles: P[] = [], arms: P[][] = [];
+    const hands: P[] = [], ankles: P[] = [], knees: P[] = [], arms: P[][] = [];
     for (const side of [1, -1] as const) {
       const flip = (p: P, around: number): P => (side === 1 ? p : [2 * around - p[0], p[1]]);
       const from: P = [hip[0] + 9, hip[1]], [knee, ankle] = limb(a.leg, b.leg, k, from, seated ? 16 : L.thigh, L.shin);
       line([from, knee, ankle].map((p) => flip(p, hip[0])), SKIN, 14); line([from, go(from, seated ? 60 : 86, seated ? 14 : 22)].map((p) => flip(p, hip[0])), SHORTS, 20);
-      line([ankle, [ankle[0] + 3, ankle[1] + 5]].map((p) => flip(p as P, hip[0])), '#FFFFFF', 10); ankles.push(flip(ankle, hip[0]));
+      line([ankle, [ankle[0] + 3, ankle[1] + 5]].map((p) => flip(p as P, hip[0])), '#FFFFFF', 10); ankles.push(flip(ankle, hip[0])); knees.push(flip(knee, hip[0]));
       const joint: P = [shoulder[0] + wide, shoulder[1] + 4], [elbow, hand] = limb(a.arm, b.arm, k, joint, L.upper * reach, L.fore * reach);
       arms.push([joint, elbow, hand].map((p) => flip(p, shoulder[0]))); hands.push(arms.at(-1)![2]);
     }
@@ -120,7 +120,7 @@ export function figure(id: string, time: number): Drawing {
       line([[head[0] - 10 - face * 3, head[1] - 7], [head[0] - face * 5, head[1] - 12], [head[0] + 10 - face * 3, head[1] - 7]], SHORTS, 8);
       for (const eye of [-4.5, 4.5]) shapes.push({ kind: 'dot', x: head[0] + eye * (1 - Math.abs(face) * 0.4) + face * 8, y: head[1] + 1, r: 1.8, color: INK });
     }
-    return { shapes, joints: { hip, shoulder, head, hand: hands[0], hand2: hands[1], ankle: ankles[0], ankle2: ankles[1] } };
+    return { shapes, joints: { hip, shoulder, head, elbow: arms[0][1], elbow2: arms[1][1], hand: hands[0], hand2: hands[1], knee: knees[0], knee2: knees[1], ankle: ankles[0], ankle2: ankles[1] }, toe: ankles[0] };
   }
 
   const torso = num('torso', -90);
@@ -149,7 +149,7 @@ export function figure(id: string, time: number): Drawing {
   if (m.holds === 'bar') shapes.push({ kind: 'dot', x, y, r: 6, color: INK });
   line([shoulder, ...arm], SKIN, 11);
   line([shoulder, [mix(shoulder[0], arm[0][0], 0.5), mix(shoulder[1], arm[0][1], 0.5)]], '#7A61E6', 14);
-  return { shapes, joints: { hip, shoulder, head, hand: arm[1], hand2: arm2?.[1] ?? null, ankle: leg[1], ankle2: leg2?.[1] ?? null } };
+  return { shapes, joints: { hip, shoulder, head, elbow: arm[0], elbow2: arm2?.[0] ?? null, hand: arm[1], hand2: arm2?.[1] ?? null, knee: leg[0], knee2: leg2?.[0] ?? null, ankle: leg[1], ankle2: leg2?.[1] ?? null }, toe: go(leg[1], num('foot', 0), L.foot) };
 }
 // Around the head, drawn upright and facing right.
 export const HAIR = 'M-13 3 C-17 -13 -6 -19 3 -16 C11 -15 14 -9 12 -5 C5 -7 -2 -6 -5 -3 C-6 1 -8 6 -11 7 Z';

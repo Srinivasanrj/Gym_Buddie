@@ -1,4 +1,4 @@
-import type { Landmark } from '@coachmate/pose';
+import { Follower, type Landmark } from '@coachmate/pose';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 import { makeFinder } from './pose.web';
 import type { PoseViewProps } from './PoseView';
@@ -33,7 +33,7 @@ export function PoseView(props: PoseViewProps) {
   useLayoutEffect(() => { latest.current = props; });
   useEffect(() => {
     if (!active) return;
-    let stopped = false, at: number | null = null, lastSeen = 0, crowded = false, pictures: ReturnType<typeof watch> | null = null, stream: MediaStream | null = null;
+    let stopped = false, at: number | null = null, lastSeen = 0, crowded = false, lines = 0, pictures: ReturnType<typeof watch> | null = null, stream: MediaStream | null = null;
     const v = video.current!, c = canvas.current!, ctx = c.getContext('2d')!;
     const fail = (e: unknown) => { if (stopped) return; stopped = true; console.error(e); latest.current.onProblem(explain(e)); };
     (async () => {
@@ -51,6 +51,9 @@ export function PoseView(props: PoseViewProps) {
       latest.current.onEngine?.(`browser, full model, ${finder.engine}, ${v.videoWidth}x${v.videoHeight}`);
       const began = performance.now();
       pictures = watch(v);
+      const body = new Follower();
+      const paint = () => { draw(ctx, body.now(performance.now())); lines = requestAnimationFrame(paint); };
+      lines = requestAnimationFrame(paint);
       // One picture at a time, and always the newest, so it never falls behind.
       while (!stopped) {
         await pictures.next();
@@ -62,11 +65,11 @@ export function PoseView(props: PoseViewProps) {
         if (taken - lastSeen > 2000 || (found.length > 1 && !crowded && taken - began < 5000)) at = null;
         crowded = found.length > 1;
         const pose = found.length ? mine(found, at) : null;
-        draw(ctx, pose);
+        body.saw(pose, taken);
         if (pose) { at = hip(pose); lastSeen = taken; latest.current.onFrame(pose, c.width / c.height, taken / 1000, ms, found.length); }
       }
     })().catch(fail);
-    return () => { stopped = true; pictures?.stop(); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
+    return () => { stopped = true; cancelAnimationFrame(lines); pictures?.stop(); stream?.getTracks().forEach((t) => { t.onended = null; t.stop(); }); v.srcObject = null; ctx.clearRect(0, 0, c.width, c.height); };
   }, [active, facing]);
   const fill = { position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain' } as const;
   return <><video ref={video} playsInline muted style={fill} /><canvas ref={canvas} style={fill} /></>;

@@ -13,11 +13,14 @@ def session(i):
     y=np.zeros(n,np.int64)
     for s,e,_,k in labels(i): y[s:e+1]=k
     return p2[::2],p3[::2],y[::2]
-def windows(y,ok,stride):
+# early: also windows in which a set has only just begun, or just ended, so the app can answer sooner
+def windows(y,ok,stride,early=False):
     out=[]
     for s in range(0,len(y)-W,stride):
         if not ok[s:s+W].all(): continue
         w=y[s:s+W]; k=np.bincount(w,minlength=11); c=k[1:].argmax()+1
         if k[0]==W: out.append((s,0))
         elif k[c]>=W*.85: out.append((s,c))
+        elif early and w[-1]==c and k[c]>=W*.3: out.append((s,c))
+        elif early and w[-1]==0 and k[0]>=W*.65 and w[0]>0: out.append((s,0))
     return np.array(out,np.int64)

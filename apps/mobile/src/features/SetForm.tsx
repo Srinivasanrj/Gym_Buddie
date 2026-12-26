@@ -51,20 +51,20 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
   const counting = startedAt !== null, waiting = timed && reps === null;
   const step = e.needs.includes('machine') ? user.steps.machine : user.steps.dumbbells;
 
-  const canCount = COUNTED[item.exerciseId] !== undefined && hasPoseCamera, byCamera = canCount && camera === true && mode !== 'manual';
+  const canCount = COUNTED[item.exerciseId] !== undefined && hasPoseCamera, byCamera = canCount && camera === true && mode !== 'manual', readable = e.usesWeight && e.needs.includes('dumbbells'); // only the number on a dumbbell can be read
   // The camera counts both sides together, but the plan and the log use reps for each side.
   const sides = e.perSide ? 2 : 1, each = (count: number) => (count ? Math.max(1, Math.floor(count / sides)) : 0);
   const weightOk = !e.usesWeight || weightKg !== null, asking = canCount && !fix && mode !== 'manual' && (intro || camera === null);
   const allow = async () => {
     try {
       if (await askCamera() !== 'granted') { setNote('The camera is not allowed. You can allow it in the settings of this device or browser.'); return; }
-      await repo.setCamera(true); setCamera(true); setIntro(false); setNote(null); setMode(e.usesWeight && setNumber === 1 ? 'scan' : weightOk ? 'camera' : 'form');
+      await repo.setCamera(true); setCamera(true); setIntro(false); setNote(null); setMode(readable && setNumber === 1 ? 'scan' : weightOk ? 'camera' : 'form');
     } catch (error) { console.error(error); setNote(error instanceof Error ? error.message : 'The camera could not be opened.'); }
   };
   const byHand = () => { setIntro(false); setNote(null); setMode('manual'); if (camera === null) { setCamera(false); repo.setCamera(false).catch(console.error); } };
 
   // The number is read before the first set. Later sets use the same weight.
-  if (byCamera && last && e.usesWeight && (mode === 'scan' || (mode === 'auto' && setNumber === 1 && weight === undefined))) {
+  if (byCamera && last && readable && (mode === 'scan' || (mode === 'auto' && setNumber === 1 && weight === undefined))) {
     return <WeightScan title={`${e.name}, set ${setNumber} of ${item.sets}`} units={user.units} knownKg={knownKg} bar={bar} sheet={sheet}
       onWeight={(w) => { setTyped(undefined); setRead(w); setNote(null); setMode('camera'); }} onType={(why) => { setNote(why ?? null); setMode('form'); }} />;
   }
@@ -107,7 +107,7 @@ export function SetForm({ fix, session, item, setNumber, position, bar, onSkip, 
       {(counting || waiting) && <View style={{ alignItems: 'center' }}><T size="huge">{clock(elapsed)}</T><T dim>{reached ? 'Target reached. Stop when you are ready.' : `Aim for ${item.repMin}–${item.repMax} seconds${e.perSide ? ' each side' : ''}`}</T></View>}
       {!counting && !waiting && !byCamera && <Stepper label={timed ? 'Seconds' : 'Reps'} caption={timed ? 'seconds' : e.perSide ? 'reps each side' : 'reps'} value={reps} step={timed ? 5 : 1} max={999} whole onChange={setReps} />}
       {e.usesWeight && <Stepper small label={`Weight (${user.units})`} caption={user.units} value={shown} step={step} max={user.units === 'kg' ? 500 : 1100} onChange={setWeight} />}
-      {byCamera && e.usesWeight && <Button small title="Read it with the camera" onPress={() => { setNote(null); setMode('scan'); }} />}
+      {byCamera && readable && <Button small title="Read it with the camera" onPress={() => { setNote(null); setMode('scan'); }} />}
       <Steps exerciseId={item.exerciseId} />
       {canCount && <Button kind="text" title={byCamera ? 'Count myself' : 'Use the camera'} onPress={() => { if (byCamera) setMode('manual'); else if (camera) { setNote(null); setMode(weightOk ? 'camera' : 'form'); } else { setMode('form'); setIntro(true); } }} />}
       <Button kind="text" title="Skip exercise" onPress={onSkip} />

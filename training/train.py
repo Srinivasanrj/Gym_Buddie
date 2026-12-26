@@ -1,10 +1,10 @@
-import numpy as np,torch,torch.nn as nn,time,sys,json; from common import *
-torch.set_num_threads(4); torch.manual_seed(1); rng=np.random.default_rng(1); t0=time.time(); EPOCHS=int(sys.argv[1]) if len(sys.argv)>1 else 24
-def load(ids,stride):
+import numpy as np,torch,torch.nn as nn,time,sys,json,webcam; from common import *
+torch.set_num_threads(3); torch.manual_seed(1); rng=np.random.default_rng(1); t0=time.time(); EPOCHS=int(sys.argv[1]) if len(sys.argv)>1 and sys.argv[1].isdigit() else 24
+def load(ids,stride,early=False,rest=.35):
     P2,P3,S,Y,G=[],[],[],[],[]; off=0
     for i in ids:
-        a,b,y=session(i); ok=~(np.isnan(a).any((1,2))|np.isnan(b).any((1,2))); w=windows(y,ok,stride)
-        none=w[w[:,1]==0]; w=np.concatenate([w[w[:,1]>0],none[rng.permutation(len(none))[:int((w[:,1]>0).sum()*.35)]]]) if stride<8 else w
+        a,b,y=session(i); ok=~(np.isnan(a).any((1,2))|np.isnan(b).any((1,2))); w=windows(y,ok,stride,early)
+        none=w[w[:,1]==0]; w=np.concatenate([w[w[:,1]>0],none[rng.permutation(len(none))[:int((w[:,1]>0).sum()*rest)]]]) if stride<8 else w
         P2.append(np.nan_to_num(a)); P3.append(np.nan_to_num(b)); S.append(w[:,0]+off); Y.append(w[:,1]); G.append(np.full(len(w),i)); off+=len(y)
     c=lambda x:torch.from_numpy(np.concatenate(x)); return c(P2),c(P3),c(S),c(Y),c(G)
 def norm(x,m):
@@ -30,14 +30,16 @@ def arms(x,y,pl,pr,pc):
 def batch(D,j,aug,yaw=None,mix=False):
     P2,P3,S,Y,_=D; s=S[j]; B=len(j)
     if aug:
-        sp=torch.rand(B)*.7+.7; t=(torch.arange(W)-W/2)[None]*sp[:,None]+W/2; idx=(s[:,None]+t.clamp(0,W-1).round().long())
-        a=P2[idx].clone(); u=torch.rand(B)<.6; b=view(P3[idx],torch.rand(B)*6.2832,torch.rand(B)*.6-.2); x=arms(torch.where(u[:,None,None,None],b,a),Y[j],.45,.45,.25)
+        sp=torch.rand(B)*.7+.7; t=(torch.arange(W)-W/2)[None]*sp[:,None]+W/2; late=(torch.rand(B)<.2)*torch.rand(B)*W*.45; t=torch.maximum(t,late[:,None]) # some have only just come into view
+        idx=(s[:,None]+t.clamp(0,W-1).round().long())
+        a=P2[idx].clone(); u=torch.rand(B); b=view(P3[idx],torch.rand(B)*6.2832,torch.rand(B)*.6-.2); near,inside=webcam.sample(P3[idx]) # recorded, far away, or a webcam close by
+        x=torch.where((u<.3)[:,None,None,None],a,torch.where((u<.5)[:,None,None,None],b,near)); x=arms(x,Y[j],.45,.45,.25)
         ang=(torch.rand(B)-.5)*.25; c,n=ang.cos()[:,None,None],ang.sin()[:,None,None]; x=torch.stack([x[...,0]*c-x[...,1]*n,x[...,0]*n+x[...,1]*c],-1)*(1+(torch.rand(B,1,1,2)-.5)*.2)
-        size=(x.amax(2)-x.amin(2)).norm(dim=-1).mean(1)[:,None,None,None]; x=x+torch.randn(B,1,13,2)*.02*size+torch.randn_like(x)*.012*size
+        size=(x.amax(2)-x.amin(2)).norm(dim=-1).mean(1)[:,None,None,None]; x=x+torch.randn(B,1,13,2)*.02*size+torch.randn_like(x)*(.006+.016*torch.rand(B,1,1,1))*size
         f=torch.rand(B)<.5; y2=x[f][:,:,SWAP]; y2[...,0]*=-1; x[f]=y2
         m=(torch.rand(B,1,13)>.08*(torch.rand(B,1,1)<.6)).float().expand(B,W,13).clone()
         side=torch.rand(B); m[side<.12]*=torch.tensor([1.]+[1,0]*6); m[(side>.12)&(side<.24)]*=torch.tensor([1.]+[0,1]*6); m[(side>.24)&(side<.32),:,9:]=0
-        m[...,7:9]=1
+        m=torch.where((u>=.5)[:,None,None],m*inside,m); m[...,7:9]=1
     else:
         idx=s[:,None]+torch.arange(W); x=P2[idx] if yaw is None else view(P3[idx],torch.full((B,),yaw),torch.zeros(B)); m=torch.ones(B,W,13)
         if mix: x=arms(x,Y[j],1,1,1)
@@ -48,7 +50,7 @@ class Net(nn.Module):
         s.a,s.b,s.c,s.d=c(39,64,5,1),c(64,64,5,2),c(64,96,5,2),c(96,96,3,1); s.o=nn.Linear(192,11); s.p=nn.Dropout(.3)
     def forward(s,x): x=s.d(s.c(s.b(s.a(x)))); return s.o(s.p(torch.cat([x.mean(2),x.amax(2)],1)))
 if __name__=='__main__':
-    TR,VA,TE=load(TRAIN,5),load(VAL,8),load(TEST,8); print('windows',len(TR[2]),len(VA[2]),len(TE[2]),round(time.time()-t0)); net=Net(); n=len(TR[2]); bs=256
+    TR,VA,TE=load(TRAIN,5,True),load(VAL,8),load(TEST,8); print('windows',len(TR[2]),len(VA[2]),len(TE[2]),round(time.time()-t0)); net=Net(); n=len(TR[2]); bs=256; torch.manual_seed(1)
     print('params',sum(p.numel() for p in net.parameters())); opt=torch.optim.AdamW(net.parameters(),2e-3,weight_decay=1e-2); sch=torch.optim.lr_scheduler.OneCycleLR(opt,3e-3,total_steps=EPOCHS*(n//bs)); lossf=nn.CrossEntropyLoss(label_smoothing=.05)
     def score(D,yaw=None):
         net.eval(); 
