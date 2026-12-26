@@ -9,5 +9,5 @@ const env = process.env, key = env.SARVAM_API_KEY?.trim(), port = Number(env.POR
 const origins = (env.ORIGINS || 'http://localhost:8090,http://localhost:8091,http://localhost:8081').split(',').map((o) => o.trim());
 const ai = key ? sarvam(key) : null;
 coachServer(key && ai ? { coach: aiModel(ai(SARVAM.models.chat)), planner: planModel(ai(SARVAM.models.plan)), voice: speaker(key), listen: (app, spend) => listen(app, key, spend) } : {},
-  { origins, perPerson: Number(env.PER_PERSON) || 20, perDay: Number(env.PER_DAY) || 500, log: fileLog() })
+  { origins, perPerson: Number(env.PER_PERSON) || 20, perDay: Number(env.PER_DAY) || 500, ipHeader: env.IP_HEADER?.toLowerCase(), log: fileLog() })
   .listen(port, host, () => console.log(`Coach server on http://${host}:${port}${key ? '' : '. SARVAM_API_KEY is not set, so the coach uses saved phrases.'}`));

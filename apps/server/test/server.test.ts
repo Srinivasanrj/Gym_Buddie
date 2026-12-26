@@ -64,6 +64,12 @@ test('over the network: danger gives the fixed advice, and an invented weight is
     assert.deepEqual([bad.status, await bad.text()], [502, '{"error":"unusable"}']);
   });
 });
+test('behind a host, each visitor has their own allowance, from the header the host sets', async () => {
+  const server = coachServer({}, { origins: ['http://localhost:8091'], perPerson: 1, perDay: 100, ipHeader: 'cf-connecting-ip' }).listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  const from = async (ip?: string) => (await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/plan`, { method: 'POST', body: '{}', headers: ip ? { 'CF-Connecting-IP': ip } : {} })).status;
+  try { assert.deepEqual([await from('1.1.1.1'), await from('2.2.2.2'), await from('1.1.1.1'), await from(), await from()], [503, 503, 429, 503, 429]); } finally { server.close(); server.closeAllConnections(); }
+});
 test('over the network: replies, unknown sites, bad input and too many requests', async () => {
   await running({ coach: says('Rest today.') }, async (url) => {
     const ok = await post(url, JSON.stringify(wire(ask('tired'))));
