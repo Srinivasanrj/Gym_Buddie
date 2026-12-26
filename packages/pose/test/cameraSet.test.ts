@@ -85,17 +85,25 @@ test('someone standing up is not taken for a push-up', () => {
   for (let i = 0; i < 300; i++) set.frame(simulate('curl', repPhase(i / 30, 3), { aspect: A }), A, i / 30);
   assert.deepEqual([set.view.phase, set.view.reps], ['place', 0]);
 });
-test('starting without waiting loses no reps, once it is clear which exercise it is', () => {
+test('starting without waiting loses no reps', () => {
   const said: string[] = [], set = new CameraSet('squat', (x) => said.push(x));
   const film = (from: number, to: number, seen: (i: number) => void = () => {}) => { for (let i = from * FPS; i < to * FPS; i++) { set.frame(simulate('squat', repPhase(i / FPS, 2), { aspect: A }), A, i / FPS); seen(i); } };
   set.recognised(); // nothing to count yet
-  film(0, 6);
-  assert.deepEqual([set.view.phase, set.view.reps], ['place', 0]);
-  set.recognised();
+  film(0, 2.5);
+  assert.deepEqual([set.view.phase, set.view.reps], ['place', 0]); // one rep can be a movement on the way to the place
+  film(2.5, 6);                                                    // two in a row start the counting
   assert.deepEqual([set.view.phase, set.view.reps, set.view.sure, set.repSeconds.length], ['count', 3, true, 3]);
   film(6, 16);
   assert.equal(set.view.reps, 8);
   assert.deepEqual(said.slice(-6), ['3', '4', '5', '6', '7', '8']);
   for (let i = 0; i < 11 * FPS; i++) set.frame(simulate('squat', 0, { aspect: A }), A, 16 + i / FPS);
   assert.deepEqual(set.end, { reps: 8, sure: true });
+});
+
+test('a close camera without the feet or knees in the picture still counts, and asks about the number', () => {
+  for (const hidden of [[27, 28, 29, 30, 31, 32], [25, 26, 27, 28, 29, 30, 31, 32]]) {
+    const set = new CameraSet('squat', () => {});
+    for (let i = 0; i < 16 * FPS; i++) set.frame(simulate('squat', repPhase(i / FPS, 2), { aspect: A }).map((p, k) => (hidden.includes(k) ? { ...p, visibility: 0.1 } : p)), A, i / FPS);
+    assert.deepEqual([set.view.phase, set.view.reps, set.view.sure], ['count', 8, false]);
+  }
 });

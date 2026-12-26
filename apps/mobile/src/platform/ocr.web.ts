@@ -1,7 +1,7 @@
 import { readPicture, type Models, type Picture, type Tensor, type Text } from '@coachmate/pose';
 
 // PaddleOCR's models on ONNX Runtime, all from the app's own address: see scripts/get-pose.mjs. No picture leaves the page.
-const HOME = '/ocr';
+const HOME = `${process.env.EXPO_BASE_URL ?? ''}/ocr`;
 type Ort = typeof import('onnxruntime-web/wasm');
 const browserImport = new Function('url', 'return import(url)') as (url: string) => Promise<Ort>;
 

@@ -30,7 +30,7 @@ export type RepEvent =
   | { type: 'fault'; id: string; cue: string }
   | { type: 'partial'; cue: string }
   | { type: 'rep'; clean: boolean; faults: string[]; seconds: number };
-export type Reading = { ready: boolean; message: string | null; progress: number; events: RepEvent[] };
+export type Reading = { ready: boolean; message: string | null; progress: number; events: RepEvent[]; guessed?: boolean }; // guessed: part of the body is outside the picture
 
 // One person's limits for one exercise. They only ever relax the standard, and only so far.
 export type Profile = {
@@ -128,9 +128,6 @@ function hipBend(s: Body) {
   const below = s.hip.y - (s.ankle.y + t * (s.shoulder.y - s.ankle.y));
   return Math.sign(below) * (180 - angle(s.shoulder, s.hip, s.ankle));
 }
-
-// The exercises in a workout that the camera can count.
-export const COUNTED: Partial<Record<string, ExerciseId>> = { 'goblet-squat': 'squat', 'bodyweight-squat': 'squat', 'push-up': 'pushup', 'bicep-curl': 'curl', 'dumbbell-shoulder-press': 'press', 'reverse-lunge': 'lunge', 'dumbbell-row': 'row' };
 
 const REST_SLACK = 0.2, TARGET_SLACK = 0.3; // as a share of the standard movement
 const FASTEST_SLACK = 0.3;                  // seconds

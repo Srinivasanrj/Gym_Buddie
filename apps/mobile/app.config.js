@@ -24,6 +24,7 @@ module.exports = {
       },
     },
     web: { favicon: './assets/favicon.png', output: 'single' },
+    experiments: { baseUrl: process.env.WEB_BASE_URL || '' }, // the folder the web build is served from, such as /Gym_Buddie
     plugins: [
       'expo-router', 'expo-sqlite', 'expo-font', 'expo-sharing',
       ['expo-notifications', { color: '#7A5FF0', enableRemoteNotifications: false }],

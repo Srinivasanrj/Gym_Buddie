@@ -1,6 +1,6 @@
 // The phone test: is this phone's camera tracking good enough to count reps?
 // It only measures. It never changes a workout. Time is passed in, so it can be tested without a phone.
-import { RepCounter } from './counter.ts';
+import { RepCounter, type CountId } from './counter.ts';
 import { EXERCISES, LOST_AFTER, type ExerciseId, type Landmark } from './engine.ts';
 
 export const FRAME_GAP = 0.6; // the camera sends nothing when nobody is in view
@@ -31,7 +31,7 @@ export class CameraTest {
   private gap = 0;
   private think: number[] = [];
 
-  constructor(id: ExerciseId) { this.tracker = new RepCounter(id); }
+  constructor(id: CountId) { this.tracker = new RepCounter(id); }
 
   frame(landmarks: readonly Landmark[], aspect: number, t: number, thinkMs?: number) {
     if (this.last !== null && t <= this.last) return; // the same frame twice, or out of order
@@ -62,7 +62,7 @@ export class CameraTest {
   }
 }
 
-export function measureVideo(id: ExerciseId, frames: readonly Timed[], aspect: number): Measured {
+export function measureVideo(id: CountId, frames: readonly Timed[], aspect: number): Measured {
   const run = new CameraTest(id);
   for (const f of frames) run.frame(f.landmarks, aspect, f.t);
   return run.result();

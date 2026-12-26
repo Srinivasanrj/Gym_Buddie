@@ -1,12 +1,13 @@
 // Counts one set in front of the camera: checks the position, counts, and notices when the set is over.
 // Whenever part of the set was not seen, `sure` turns false and the user is asked. A number is never guessed.
-import { RepCounter } from './counter.ts';
-import { LOST_AFTER, type ExerciseId, type Landmark } from './engine.ts';
+import { checked, RepCounter, type CountId } from './counter.ts';
+import { LOST_AFTER, type Landmark } from './engine.ts';
 import { FRAME_GAP } from './cameraTest.ts';
 import { MOVING, PositionCheck } from './position.ts';
 
 export const SET_ENDS = { still: 10, gone: 4 }; // seconds without moving, or out of view, after the last rep
 const EARLY_GAP = 6; // seconds between two reps of the same set
+const CLEAR = 2; // reps
 const CROWD_AFTER = 0.5, DARK_AFTER = 8, REMIND = 8;
 // Pictures a second, measured over 3 seconds. Simulated squats were still counted right at 5, so 10 leaves a margin.
 // The camera test asks for more, because it decides whether a device is good enough at all.
@@ -21,7 +22,7 @@ export class CameraSet {
   view: SetView = { phase: 'place', reps: 0, message: STEP_IN, sure: true };
   end: { reps: number; sure: boolean } | null = null;
   repSeconds: number[] = []; // how long each rep took, to a tenth
-  private readonly id: ExerciseId;
+  private readonly id: CountId;
   private readonly say: (text: string) => void;
   private early: { t: number; seconds: number; sure: boolean }[] = []; // reps done before the position check passed
   private check: PositionCheck;
@@ -36,7 +37,8 @@ export class CameraSet {
   private slow = false;
   private spoken = new Map<string, number>();
 
-  constructor(id: ExerciseId, say: (text: string) => void) { this.id = id; this.say = say; this.check = new PositionCheck(id); this.tracker = new RepCounter(id); }
+  // An exercise that was not checked on real people is never sure, so the user is asked about the number.
+  constructor(id: CountId, say: (text: string) => void) { this.id = id; this.view.sure = checked(id); this.say = say; this.check = new PositionCheck(id); this.tracker = new RepCounter(id); }
 
   frame(landmarks: readonly Landmark[], aspect: number, t: number, people = 1, thinkMs = 0) {
     if (this.end || (this.last !== null && t <= this.last)) return;
@@ -53,11 +55,14 @@ export class CameraSet {
       const { passed, problem } = this.check.update(landmarks, aspect, t), before = this.early[this.early.length - 1];
       if (before && t - before.t > EARLY_GAP) this.early = [];
       for (const e of this.tracker.update(landmarks, aspect, t).events) if (e.type === 'rep') this.early.push({ t, seconds: e.seconds, sure: !crowded && !this.slow && (!problem || MOVING.includes(problem)) });
+      // Two reps in a row are clear enough, also when the place is not perfect. The user is then asked about the number.
+      if (this.early.length >= CLEAR && !crowded) { this.recognised(); return; }
       if (passed && !crowded) { this.set({ phase: 'count', message: 'Start when you are ready' }); this.seen = this.moved = t; this.early = []; this.tracker = new RepCounter(this.id); this.say('Good. Start when you are ready.'); }
       else { this.set({ message: crowded ? CROWD : problem ?? (this.slow ? SLOW : 'Good. Hold still.') }); if (problem && !crowded) this.tell(problem, t); }
       return;
     }
     const out = this.tracker.update(landmarks, aspect, t);
+    if (out.guessed && out.progress > 0.3) this.set({ sure: false });
     if (this.slow && (this.view.reps || out.progress > 0.3)) this.set({ sure: false });
     if (out.ready) {
       if (this.view.reps && this.seen !== null && t - this.seen > LOST_AFTER) this.set({ sure: false }); // back after a part nobody saw
@@ -77,7 +82,7 @@ export class CameraSet {
   recognised() {
     if (this.view.phase !== 'place' || !this.early.length || this.end || this.paused || this.last === null) return;
     this.repSeconds = this.early.map((r) => Math.round(r.seconds * 10) / 10);
-    this.set({ phase: 'count', reps: this.early.length, message: 'Keep going', sure: this.early.every((r) => r.sure) });
+    this.set({ phase: 'count', reps: this.early.length, message: 'Keep going', sure: checked(this.id) && this.early.every((r) => r.sure) });
     this.seen = this.moved = this.last;
     this.say(String(this.early.length));
   }
