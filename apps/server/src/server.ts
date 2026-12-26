@@ -12,7 +12,7 @@ import { rupees, workoutId, type Entry, type Spend } from './usage.ts';
 import type { Speaker } from './voice.ts';
 
 export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; listen?: (app: WebSocket, spend: Spend) => void };
-export type Options = { origins: string[]; perPerson: number; perDay: number; now?: () => number; log?: (entry: Entry) => void };
+export type Options = { origins: string[]; perPerson: number; perDay: number; ipHeader?: string; now?: () => number; log?: (entry: Entry) => void };
 const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200;
 
 async function readJson(req: IncomingMessage): Promise<unknown> {
@@ -23,7 +23,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 }
 
 // Keeps nothing a person wrote or said: it is answered and forgotten. Request counts are held in memory, and amounts used are logged.
-export function coachServer({ coach, planner, voice, listen }: Parts, { origins, perPerson, perDay, now = Date.now, log }: Options) {
+export function coachServer({ coach, planner, voice, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
   let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0;
   const lines = new Map<string, { text: string; workout: string }>(); // waiting to be spoken, for the few moments until the app asks for the sound
   const roll = () => {
@@ -39,11 +39,13 @@ export function coachServer({ coach, planner, voice, listen }: Parts, { origins,
     return true;
   };
   const spender = (workout: string): Spend => (used) => { characters += used.characters ?? 0; seconds += used.audioSeconds ?? 0; log?.({ at: new Date(now()).toISOString(), workout, ...used, rupees: rupees(used) }); };
+  // Behind a host's front door every visitor has the same address, so the host passes the real one in a header.
+  const person = (req: IncomingMessage) => { const given = ipHeader && req.headers[ipHeader]; return (typeof given === 'string' && given.trim()) || (req.socket.remoteAddress ?? '?'); };
   // A phone names this server itself as the origin of its socket.
   const known = (req: IncomingMessage) => { const { origin, host } = req.headers; return !origin || origins.includes(origin) || origin === `http://${host}` || origin === `https://${host}`; };
 
   const server = createServer(async (req, res) => {
-    const { origin } = req.headers, who = req.socket.remoteAddress ?? '?', send = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const { origin } = req.headers, who = person(req), send = (status: number, body: unknown) => { res.writeHead(status, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(body)); };
     res.setHeader('Vary', 'Origin'); res.setHeader('Cache-Control', 'no-store');
     if (origin && !origins.includes(origin)) return send(403, { error: 'bad_origin' });
     if (origin) { res.setHeader('Access-Control-Allow-Origin', origin); res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Workout'); }
@@ -108,7 +110,7 @@ export function coachServer({ coach, planner, voice, listen }: Parts, { origins,
     if (url.pathname !== '/listen') return refuse('404 Not Found');
     if (!known(req)) return refuse('403 Forbidden');
     if (!listen) return refuse('503 Service Unavailable');
-    if (!allowed(req.socket.remoteAddress ?? '?', 'voice')) return refuse('429 Too Many Requests');
+    if (!allowed(person(req), 'voice')) return refuse('429 Too Many Requests');
     sockets.handleUpgrade(req, socket, head, (app) => listen(app, spender(workoutId(url.searchParams.get('workout')))));
   });
   return server;
