@@ -2,7 +2,7 @@
 import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
 import { LIMITS } from '@coachmate/config';
 import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
-import { addDays, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
+import { addDays, withoutContacts, bestSet, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId } from '@coachmate/rules';
 import { migrate, TABLES } from './schema.ts';
 import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, Session, SetLog, Theme, User, Workout } from './types.ts';
 
@@ -260,6 +260,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       const sets = s.items.filter((i) => i.logs.length).map((i) => { const e = exercise(i.exerciseId), top = bestSet(i.logs.map((l) => ({ kg: l.weightKg, reps: l.reps })))!; return `${e.name} ${top.kg === null ? '' : `${show(top.kg)} × `}${top.reps}${e.measure === 'seconds' ? ' seconds' : ' reps'}`; });
       return `${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}, ${FOCUS_NAMES[s.focus]}: ${sets.join(', ') || 'no sets'}${s.kind === 'plan' ? '' : ' (guided by voice, not measured)'}.${s.lightened ? ' It was a hard day.' : ''}`;
     });
+    const notes = (await Promise.all(sessions.map(async (s) => { const text = await setting<string>(`note:${s.id}`); return text ? [`${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}: ${text}`] : []; }))).flat();
     const weights: string[] = [];
     if (planned && trainingAllowed(user.screening, false) === 'full') for (const e of planned.exercises.filter((x) => exercise(x.exerciseId).usesWeight)) {
       const s = suggestWeight(await pastSessions(e.exerciseId, ''), e, stepFor(e.exerciseId, user), user.units);
@@ -272,7 +273,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       today: await activeSession() ? 'A workout is open. Pick up where you left off.' : resting ? 'It is a rest day. Drink some water and get to bed early.'
         : !planned && todays.some((w) => w.status !== 'planned') ? 'Today’s training is done. Rest, eat well and sleep.'
           : planned ? `${FOCUS_NAMES[planned.focus]} is planned, about ${planned.minutes} minutes.` : 'No workout is planned. Enjoy the rest.',
-      next: next ? `${FOCUS_NAMES[next.focus]} on ${WEEKDAYS[weekday(next.date)]}` : null, recent, weights, causes,
+      next: next ? `${FOCUS_NAMES[next.focus]} on ${WEEKDAYS[weekday(next.date)]}` : null, recent, weights, causes, notes,
     };
     return { input, facts: coachFacts(input) };
   }
@@ -288,6 +289,13 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     // null: not asked yet. The device's own permission is separate, and asked for after this.
     cameraOn: () => setting<boolean>('camera_on'),
     setCamera: (on: boolean) => change(() => putSetting('camera_on', on)),
+
+    // The language exercise steps are shown in. null: English.
+    stepLanguage: () => setting<string>('step_language'),
+    setStepLanguage: (code: string | null) => change(() => putSetting('step_language', code)),
+    // The user's own words about a finished workout. An empty note is removed.
+    getNote: (id: string) => setting<string>(`note:${id}`),
+    saveNote: async (id: string, text: string) => { const { name } = (await getUser())!; return change(() => putSetting(`note:${id}`, withoutContacts(text, name).trim().slice(0, 300) || null)); },
 
     // Whether the user has read why the coach needs the microphone. The device's own answer is not enough: a browser says yes before asking.
     micExplained: async () => await setting<boolean>('mic_explained') === true,

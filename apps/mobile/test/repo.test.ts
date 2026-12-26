@@ -547,3 +547,16 @@ test('what the camera saw is saved with the set, and typed sets say nothing abou
   const rows = raw.prepare('SELECT weight_by, weight_confidence, count_sure, rep_seconds, completed_at > 0 AS at FROM set_logs ORDER BY set_no').all().map((r) => Object.values(r));
   assert.deepEqual(rows, [['camera', 0.93, 1, '[2.1,2.4]', 1], [null, null, null, null, 1]]);
 });
+test('a workout note is kept without names or numbers to call, reaches the coach, and can be removed', async () => {
+  const { repo } = await setup(), w = (await repo.getWeek(MON))[0], id = await repo.startSession(w.id), [item] = (await repo.getSession(id))!.items;
+  await repo.logSet(id, item, log(1), null); await repo.endSession(id, 'finished');
+  const { name } = (await repo.getUser())!;
+  await repo.saveNote(id, `${name} here, knee felt sore. Call 98765 43210. ${'x'.repeat(400)}`);
+  const note = (await repo.getNote(id))!;
+  assert.match(note, /^\[name\] here, knee felt sore\. Call \[number\]/); assert.equal(note.length, 300);
+  assert.ok((await repo.getFacts(MON)).facts.some((f) => f.includes('not a weight rule') && f.includes('knee felt sore')));
+  await repo.saveNote(id, ' ');
+  assert.equal(await repo.getNote(id), null);
+  assert.equal(await repo.stepLanguage(), null);
+  await repo.setStepLanguage('mr-IN'); assert.equal(await repo.stepLanguage(), 'mr-IN');
+});

@@ -2,6 +2,7 @@ import { LIMITS } from '@coachmate/config';
 import { EXERCISES } from '@coachmate/exercises';
 import { goodChoice, isAiAction, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
 import { NoKeyError, type Ask, type Choice, type CoachModel, type PlanAsk, type PlanModel, type SummaryAsk, type Turn } from './model.ts';
+import type { Extras, Sorted } from './extras.ts';
 import type { Spend } from './usage.ts';
 
 export type Answer = { status: number; body: { source: 'safety_rule'; symptom: SymptomId | null } | { source: 'ai'; reply: string; action: ActionId } | { error: 'bad_request' | 'no_key' | 'unusable' | 'unavailable' } };
@@ -24,22 +25,34 @@ export function readAsk(x: unknown): Ask | null {
   return { style, facts, messages: turns.map((m) => ({ ...m, text: withoutContacts(m.text) })) };
 }
 
-export async function answer(input: unknown, model: CoachModel, spend?: Spend): Promise<Answer> {
+export async function answer(input: unknown, model: CoachModel, spend?: Spend, sort?: Extras['sort']): Promise<Answer> {
   const ask = readAsk(input);
   if (!ask) return { status: 400, body: { error: 'bad_request' } };
   // The phone checks this too. It is repeated here so no app version can skip it.
   const symptom = urgentInText(ask.messages.at(-1)!.text);
   if (symptom) return { status: 200, body: { source: 'safety_rule', symptom } };
   try {
-    const r = await model.reply(ask, spend);
+    // Sarvam Prism sorts the message at the same time. It can only make an answer safer or offer a better button, so without it the chat still works.
+    const sorting: Promise<Sorted | null> = sort ? sort(ask.messages.at(-1)!.text, spend ?? (() => {})).catch((e) => { console.warn(`Not sorted: ${e instanceof Error ? e.message.slice(0, 200) : 'unknown'}`); return null; }) : Promise.resolve(null);
+    const [replied, sorted] = await Promise.allSettled([model.reply(ask, spend), sorting]), about = sorted.status === 'fulfilled' ? sorted.value : null;
+    if (about?.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
+    if (replied.status === 'rejected') throw replied.reason;
+    const r = replied.value;
     if (r.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
     const problem = replyProblem(r.reply, ask.facts);
     if (problem) { console.warn(`Reply not used: ${problem}`); return { status: 502, body: { error: 'unusable' } }; }
-    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: isAiAction(r.action) ? r.action : 'none' } };
+    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: actionFor(isAiAction(r.action) ? r.action : 'none', about) } };
   } catch (e) { return failed(e); }
 }
 
-function failed(e: unknown): { status: number; body: Failure } {
+// Pain never gets a button that starts a workout. A clear mood gets its own workout when the coach offered nothing.
+export function actionFor(action: ActionId, about: Sorted | null): ActionId {
+  if (!about || about.need === 'other') return action;
+  if (about.need === 'pain') return action === 'plan' || action === 'progress' ? action : 'none';
+  return action === 'none' ? about.need : action;
+}
+
+export function failed(e: unknown): { status: number; body: Failure } {
   // Never log what the user wrote.
   console.error(e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'Unknown AI error');
   return e instanceof NoKeyError ? { status: 503, body: { error: 'no_key' } } : { status: 502, body: { error: 'unavailable' } };

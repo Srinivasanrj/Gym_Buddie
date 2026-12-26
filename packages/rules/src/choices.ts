@@ -9,6 +9,17 @@ export function slotsFor(w: PlannedWorkout, input: PlanInput): Slot[] {
 }
 export const goodChoice = (slots: readonly Slot[], picks: readonly string[]) => picks.length === slots.length && new Set(picks).size === picks.length && picks.every((id, i) => slots[i].options.includes(id));
 
+// Puts the exercises someone's own plan names into the places where the rules allow them. Every other place keeps its exercise.
+export function picksFrom(slots: readonly Slot[], wanted: readonly string[]): string[] {
+  const picks = slots.map((s) => s.now), kept = new Set(picks.filter((id) => wanted.includes(id)));
+  for (const id of wanted) {
+    if (picks.includes(id)) continue;
+    const i = slots.findIndex((s, at) => !kept.has(picks[at]) && s.options.includes(id));
+    if (i >= 0) { picks[i] = id; kept.add(id); }
+  }
+  return picks;
+}
+
 // null when a choice is not allowed, changes nothing, or makes the workout longer than the time there is.
 export function withChoices(w: PlannedWorkout, picks: readonly string[], input: PlanInput): PlannedWorkout | null {
   if (!goodChoice(slotsFor(w, input), picks) || picks.every((id, i) => id === w.exercises[i].exerciseId)) return null;
