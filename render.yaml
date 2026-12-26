@@ -1,0 +1,25 @@
+# Puts the coach server online with Render (https://render.com/docs/blueprint-spec). The app itself is on GitHub Pages.
+services:
+  - type: web
+    name: gym-buddie-coach
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci --workspace @coachmate/server --include-workspace-root --omit=dev
+    startCommand: node apps/server/src/index.ts
+    healthCheckPath: /health
+    autoDeployTrigger: 'off'
+    envVars:
+      - key: SARVAM_API_KEY
+        sync: false # Render asks for it. It is never in this file
+      - key: NODE_VERSION
+        value: 24.11.0
+      - key: HOST
+        value: 0.0.0.0
+      - key: ORIGINS
+        value: https://srinivasanrj.github.io
+      - key: IP_HEADER
+        value: cf-connecting-ip
+      - key: PER_DAY
+        value: 300
