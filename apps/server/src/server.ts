@@ -2,33 +2,36 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { URGENT_UNSURE, urgentReply } from '@coachmate/rules';
+import { URGENT_UNSURE, urgentInText, urgentReply } from '@coachmate/rules';
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { answer, plan, summary } from './coach.ts';
+import { answer, failed, plan, summary } from './coach.ts';
 import { SARVAM } from './config.ts';
+import { fileType, isStep, wavSeconds, type Extras } from './extras.ts';
 import type { CoachModel, PlanModel } from './model.ts';
 import { rupees, workoutId, type Entry, type Spend } from './usage.ts';
 import type { Speaker } from './voice.ts';
 
-export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; listen?: (app: WebSocket, spend: Spend) => void };
+export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; extras?: Extras; listen?: (app: WebSocket, spend: Spend) => void };
 export type Options = { origins: string[]; perPerson: number; perDay: number; ipHeader?: string; now?: () => number; log?: (entry: Entry) => void };
-const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200;
+const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200, MAX_NOTE = 1_000_000, MAX_PLAN = 6_000_000, NOTE_SECONDS = 30;
+const PATHS = ['/chat', '/plan', '/summary', '/speak', '/steps', '/note', '/import'], VOICE = ['/speak', '/steps', '/note'];
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readBytes(req: IncomingMessage, max: number): Promise<Buffer<ArrayBuffer>> {
   const parts: Buffer[] = [];
   let size = 0;
-  for await (const part of req) { size += part.length; if (size > MAX_BYTES) throw new Error('too big'); parts.push(part); }
-  return JSON.parse(Buffer.concat(parts).toString('utf8'));
+  for await (const part of req) { size += part.length; if (size > max) throw new Error('too big'); parts.push(part); }
+  return Buffer.concat(parts);
 }
+const readJson = async (req: IncomingMessage): Promise<unknown> => JSON.parse((await readBytes(req, MAX_BYTES)).toString('utf8'));
 
 // Keeps nothing a person wrote or said: it is answered and forgotten. Request counts are held in memory, and amounts used are logged.
-export function coachServer({ coach, planner, voice, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
-  let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0;
+export function coachServer({ coach, planner, voice, extras, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
+  let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0, pages = 0;
   const lines = new Map<string, { text: string; workout: string }>(); // waiting to be spoken, for the few moments until the app asks for the sound
   const roll = () => {
     if (now() - windowStart > WINDOW) { seen = new Map(); windowStart = now(); }
-    if (now() - dayStart > DAY) { today = characters = seconds = 0; dayStart = now(); }
+    if (now() - dayStart > DAY) { today = characters = seconds = pages = 0; dayStart = now(); }
   };
   // Speech is many small requests, so it has its own, larger allowance and a limit on what it may cost in a day.
   const allowed = (who: string, kind: 'words' | 'voice' = 'words') => {
@@ -38,7 +41,7 @@ export function coachServer({ coach, planner, voice, listen }: Parts, { origins,
     seen.set(id, used + 1); if (kind === 'words') today++;
     return true;
   };
-  const spender = (workout: string): Spend => (used) => { characters += used.characters ?? 0; seconds += used.audioSeconds ?? 0; log?.({ at: new Date(now()).toISOString(), workout, ...used, rupees: rupees(used) }); };
+  const spender = (workout: string): Spend => (used) => { characters += used.characters ?? 0; seconds += used.audioSeconds ?? 0; pages += used.pages ?? 0; log?.({ at: new Date(now()).toISOString(), workout, ...used, rupees: rupees(used) }); };
   // Behind a host's front door every visitor has the same address, so the host passes the real one in a header.
   const person = (req: IncomingMessage) => { const given = ipHeader && req.headers[ipHeader]; return (typeof given === 'string' && given.trim()) || (req.socket.remoteAddress ?? '?'); };
   // A phone names this server itself as the origin of its socket.
@@ -72,8 +75,22 @@ export function coachServer({ coach, planner, voice, listen }: Parts, { origins,
       return;
     }
 
-    if (req.method !== 'POST' || !['/chat', '/plan', '/summary', '/speak'].includes(req.url!)) return send(404, { error: 'not_found' });
-    if (!allowed(who, req.url === '/speak' ? 'voice' : 'words')) return send(429, { error: 'busy' });
+    if (req.method !== 'POST' || !PATHS.includes(req.url!)) return send(404, { error: 'not_found' });
+    if (!allowed(who, VOICE.includes(req.url!) ? 'voice' : 'words')) return send(429, { error: 'busy' });
+    if (req.url === '/note' || req.url === '/import') {
+      const plan = req.url === '/import', spend = spender(workoutId(req.headers['x-workout']));
+      let file: Buffer<ArrayBuffer>;
+      try { file = await readBytes(req, plan ? MAX_PLAN : MAX_NOTE); } catch { return send(400, { error: 'bad_request' }); }
+      const type = plan ? fileType(file) : null, length = plan ? null : wavSeconds(file);
+      if (plan ? !type : length === null || length < 0.3 || length > NOTE_SECONDS) return send(400, { error: 'bad_request' });
+      if (!extras) return send(503, { error: 'no_key' });
+      if (plan && pages >= SARVAM.perDay.pages) return send(429, { error: 'busy' });
+      try {
+        if (type) return send(200, { exercises: await extras.readPlan(file, type, spend) });
+        const text = await extras.note(file, spend);
+        return send(200, { text, symptom: urgentInText(text) });
+      } catch (e) { const { status, body } = failed(e); return send(status, body); }
+    }
     let input: unknown;
     try { input = await readJson(req); } catch { return send(400, { error: 'bad_request' }); }
     const workout = workoutId(req.headers['x-workout']), spend = spender(workout);
@@ -86,12 +103,18 @@ export function coachServer({ coach, planner, voice, listen }: Parts, { origins,
       lines.set(key, { text: text.trim(), workout });
       return send(200, { id: key });
     }
+    if (req.url === '/steps') {
+      const { exercise, language } = (input ?? {}) as { exercise?: string; language?: string };
+      if (!isStep(exercise, language)) return send(400, { error: 'bad_request' });
+      if (!extras) return send(503, { error: 'no_key' });
+      try { return send(200, { steps: await extras.steps(exercise!, language!, spend) }); } catch (e) { const { status, body } = failed(e); return send(status, body); }
+    }
     if (req.url !== '/chat') {
       if (!planner) return send(503, { error: 'no_key' });
       const { status, body } = await (req.url === '/plan' ? plan : summary)(input, planner, spend);
       return send(status, body);
     }
-    const { status, body } = await answer(input, coach ?? noCoach, spend);
+    const { status, body } = await answer(input, coach ?? noCoach, spend, extras?.sort);
     if ('error' in body) return send(status, body);
     // Sent as an AI SDK chat stream, but only once the whole reply has passed the rules: unchecked words never leave the server.
     const { text, metadata } = body.source === 'ai' ? { text: body.reply, metadata: { source: body.source, action: body.action } }

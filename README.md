@@ -18,6 +18,10 @@ The app is being rebuilt around agents, one phase at a time.
 - **Motivation Agent:** "It's your gym time. Coming today?" opens the chat. Lazy, busy and tired each get a smaller offer, with no AI needed
 - **Coach chat:** type, speak or tap. Free conversation uses Sarvam AI through the Vercel AI SDK (`useChat` in the app, `generateText` on the server), only after the user agrees
 - **Sarvam voice:** it understands and speaks English, Hindi, Tamil and mixed speech. If it is slow or offline, the device's own voice and hand-written coach phrases take over
+- **Steps in 10 Indian languages:** Sarvam Translate shows how to do each exercise in Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia, with the English line under it
+- **Spoken workout notes:** say how a workout felt. Sarvam Dictate writes it down without the "um"s, you check it, and the coach remembers it
+- **Bring a trainer's plan:** Sarvam Document AI reads a photo of a written plan. Its exercises go into your week only where the fixed safety rules allow them, and only after you agree
+- **A second look at every message:** Sarvam Prism checks for danger and sorts each message as lazy, busy, tired or in pain. Pain never gets a button that starts a workout
 - **AI choices:** the coach can suggest other exercises for the planned weeks. It picks only from what the rules allow, the user sees every change first, and sets, reps, rest and weights stay with the rules
 - **How-to figure:** a small moving figure in the corner of every exercise. Tap it to pause
 - **Voice-guided short workouts:** 10 minutes at home, 3 at a desk, or a light stretch. One tap, then hands-free. The voice sets the pace and does not see the user, so these sets never change records or weights
@@ -61,13 +65,17 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 | Coach chat | `sarvam-105b-conversations` |
 | Exercise suggestions and summaries | `sarvam-105b`, strict JSON, every result checked again by the rules |
 | Speech to text | `saaras:v4`, live, `codemix` |
+| Exercise steps in another language | `sarvam-translate:v1`. Each exercise is translated once for each language while the server runs |
+| Workout notes | Sarvam Dictate, `/v2/dictate`, up to 30 seconds, with the exercise names as vocabulary |
+| Reading a written plan | Document AI Extract, `sarvam-vision-v1`, matched to the app's own exercise list |
+| Sorting chat messages | `sarvam-prism`, at the same time as the reply. If it is down, the chat works without it |
 | Text to speech | `bulbul:v4-flash`, streamed. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
 
 `npm run usage` shows tokens, audio minutes, characters and rupees for each workout. The log is `apps/server/data/usage.jsonl` and holds no words.
 
 **Before real users:** Sarvam keeps data until you set a limit. In its dashboard, open Settings, Workspace, Data policy and set the shortest time.
 
-Sarvam never gets video, camera pictures, body measurements or health answers. Email addresses, phone numbers and the user's name are taken out of written messages,
+Sarvam never gets video, camera pictures, body measurements or health answers. It gets a photo only when the user picks one of a written plan. Email addresses, phone numbers and the user's name are taken out of written messages,
 but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
 
 ### The camera

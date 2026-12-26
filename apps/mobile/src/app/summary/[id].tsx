@@ -1,9 +1,10 @@
 import { exercise } from '@coachmate/exercises';
 import { onStop, outcome, replyProblem, summaryLine, SYMPTOMS, type SymptomId } from '@coachmate/rules';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { askServer, COACH_URL } from '../../ai';
 import { useLoad } from '../../features/useLoad';
+import { WorkoutNote } from '../../features/WorkoutNote';
 import { useUser } from '../../state';
 import { Button, Card, Screen, T } from '../../ui/components';
 import { showSet } from '../../ui/format';
@@ -39,9 +40,10 @@ export default function Summary() {
     return () => { gone = true; };
   }, [ask, id, repo, user.coachStyle]);
   const note = words ?? s?.coachNote;
+  const [sheet, setSheet] = useState<ReactNode>(null);
 
   return (
-    <Screen footer={<Button big kind="primary" title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}>
+    <Screen sheet={sheet} footer={<Button big kind="primary" title="Done" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />}>
       {error && <T>{error}</T>}
       {data && !s && <T size="title">This workout was not found.</T>}
       {symptom && <Card tone="pink"><T size="heading">{onStop(symptom).title}</T><T>{onStop(symptom).message}</T></Card>}
@@ -54,6 +56,7 @@ export default function Summary() {
         </Card>
       )}
       {note && !symptom && !pain && <Card><T live>{note}</T><T size="small" dim>AI reply</T></Card>}
+      {s && s.endedAt !== null && !symptom && <WorkoutNote sessionId={id} onSheet={setSheet} />}
       {s?.items.map((i) => (
         <Card key={i.id}>
           <T bold>{exercise(i.exerciseId).name}</T>
