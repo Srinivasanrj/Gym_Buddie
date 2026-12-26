@@ -12,9 +12,7 @@ The app is being rebuilt around agents, one phase at a time.
 - The plan is for the gym. Home and office workouts show up only after "Not going to the gym" on Home, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
 - Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
 - Sign-up with an age check, a health check, injuries, equipment, free days and usual gym time, and a plan for two weeks
-- **Coach in 10 Indian languages:** in Settings, pick Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia. Mayura translates the coach's workout lines and Bulbul says them
-- **Spoken note:** after a workout, say how it went. Dictate writes it down as clean text, kept only on the device
-- **Scan a trainer's plan:** Document AI reads the exercise names on a photo. Fixed rules put in only the ones that are safe for the user, and name the ones the app does not know
+- **Coach in 10 Indian languages:** in Settings, pick Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia. Sarvam Translate puts the coach's workout lines into it and Bulbul says them
 - **10 reps, then rest:** the camera stops each set at 10 reps, says "10 reps. Take rest.", saves it and starts the rest timer. Exercises done one side at a time get 10 on each side. The weight goes up when every set reaches 10; when the next weight is more than 20% heavier, only after three such workouts in a row
 - Simple logging: large plus and minus buttons, a rest timer, and "Fix last set"
 - **Safety Agent:** pain stops the exercise. Chest pain, fainting, dizziness or trouble breathing stops training and advises urgent help
@@ -22,6 +20,10 @@ The app is being rebuilt around agents, one phase at a time.
 - **Motivation Agent:** "It's your gym time. Coming today?" opens the chat. Lazy, busy and tired each get a smaller offer, with no AI needed
 - **Coach chat:** type, speak or tap. Free conversation uses Sarvam AI through the Vercel AI SDK (`useChat` in the app, `generateText` on the server), only after the user agrees
 - **Sarvam voice:** it understands and speaks English, Hindi, Tamil and mixed speech. If it is slow or offline, the device's own voice and hand-written coach phrases take over
+- **Steps in 10 Indian languages:** Sarvam Translate shows how to do each exercise in Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia, with the English line under it
+- **Spoken workout notes:** say how a workout felt. Sarvam Dictate writes it down without the "um"s, you check it, and the coach remembers it
+- **Bring a trainer's plan:** Sarvam Document AI reads a photo of a written plan. Its exercises go into your week only where the fixed safety rules allow them, and only after you agree
+- **A second look at every message:** Sarvam Prism checks for danger and sorts each message as lazy, busy, tired or in pain. Pain never gets a button that starts a workout
 - **AI choices:** the coach can suggest other exercises for the planned weeks. It picks only from what the rules allow, the user sees every change first, and sets, reps, rest and weights stay with the rules
 - **How-to figure:** a small moving figure in the corner of every exercise. Tap it to pause
 - **Voice-guided short workouts:** 10 minutes at home, 3 at a desk, or a light stretch. One tap, then hands-free. The voice sets the pace and does not see the user, so these sets never change records or weights
@@ -64,25 +66,26 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 | Job | Model |
 | --- | --- |
 | Coach chat | `sarvam-105b-conversations` |
-| The button under a chat answer | Sarvam Prism (`sarvam-prism`), only when it is at least 60% sure |
-| Coach voice in other languages | Mayura (`mayura:v1`), then Bulbul (`bulbul:v3`, or `bulbul:v4-flash` for Hindi and Tamil) |
-| Spoken workout note | Dictate |
-| Reading a trainer's plan | Document AI, Extract |
-| Reel caption | Token Factory (`glm5.3-flash`), checked by the rules in English, then translated by Mayura |
+| Coach voice in other languages | `sarvam-translate:v1`, then Bulbul (`bulbul:v3`, or `bulbul:v4-flash` for Hindi and Tamil) |
+| Reel caption | Token Factory (`glm5.3-flash`), checked by the rules in English, then translated by `sarvam-translate:v1` |
 | Reel voice in other languages | Content Studio dubbing, sound only, at most 10 a day |
 | Exercise suggestions and summaries | `sarvam-105b`, strict JSON, every result checked again by the rules |
 | Speech to text | `saaras:v4`, live, `codemix` |
+| Exercise steps in another language | `sarvam-translate:v1`. Each exercise is translated once for each language while the server runs |
+| Workout notes | Sarvam Dictate, `/v2/dictate`, up to 30 seconds, with the exercise names as vocabulary |
+| Reading a written plan | Document AI Extract, `sarvam-vision-v1`, matched to the app's own exercise list |
+| Sorting chat messages | `sarvam-prism`, at the same time as the reply. If it is down, the chat works without it |
 | Text to speech | `bulbul:v4-flash`, streamed. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
 
 `npm run usage` shows tokens, audio minutes, characters and rupees for each workout. The log is `apps/server/data/usage.jsonl` and holds no words.
 
 **Before real users:** Sarvam keeps data until you set a limit. In its dashboard, open Settings, Workspace, Data policy and set the shortest time.
 
-Not used: Voice Agents (they are phone lines, set up in the Sarvam console) and Cowork (no public API found).
-These six newer services have only been tested with a stand-in for Sarvam, not with the real service yet.
-
-Sarvam gets a photo only when the user scans a trainer's plan. It never gets video, camera pictures, body measurements or health answers. Email addresses, phone numbers and the user's name are taken out of written messages,
+Sarvam never gets video, camera pictures, body measurements or health answers. It gets a photo only when the user picks one of a written plan. Email addresses, phone numbers and the user's name are taken out of written messages,
 but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
+
+Not used: Voice Agents (they are phone lines, set up in the Sarvam console) and Cowork (no public API found).
+The coach's voice in other languages, reel captions and reel dubbing have only been tested with a stand-in for Sarvam, not with the real service yet.
 
 ### The camera
 

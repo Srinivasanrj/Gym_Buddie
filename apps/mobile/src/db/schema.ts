@@ -96,7 +96,7 @@ export const MIGRATIONS = [`
   UPDATE planned_exercises SET rep_min = 8, rep_max = 10 WHERE rep_max <= 25 AND planned_workout_id IN (SELECT id FROM planned_workouts WHERE status = 'planned');
   UPDATE session_exercises SET rep_min = MIN(rep_min, 8), rep_max = 10 WHERE rep_max BETWEEN 11 AND 25 AND session_id IN (SELECT id FROM sessions WHERE ended_at IS NULL);
 `, `
-  -- What the user said about the workout, written down by Dictate.
+  -- Not used any more: notes are kept in settings. The step stays, so data saved by a test build still opens.
   ALTER TABLE sessions ADD COLUMN user_note TEXT;
 `];
 

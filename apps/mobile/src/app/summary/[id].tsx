@@ -3,9 +3,9 @@ import { onStop, outcome, replyProblem, summaryLine, SYMPTOMS, type SymptomId } 
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { askServer, COACH_URL } from '../../ai';
-import { SpokenNote } from '../../features/SpokenNote';
 import { useLoad } from '../../features/useLoad';
 import { hasClips } from '../../platform/clips';
+import { WorkoutNote } from '../../features/WorkoutNote';
 import { useUser } from '../../state';
 import { Button, Card, Screen, T } from '../../ui/components';
 import { showSet } from '../../ui/format';
@@ -56,7 +56,7 @@ export default function Summary() {
         </Card>
       )}
       {note && !symptom && !pain && <Card><T live>{note}</T><T size="small" dim>AI reply</T></Card>}
-      {s && s.endedAt !== null && !symptom && <SpokenNote key={s.id} id={s.id} saved={s.userNote} onSheet={setSheet} />}
+      {s && s.endedAt !== null && !symptom && <WorkoutNote sessionId={id} onSheet={setSheet} />}
       {data?.reel && (
         <Card tone="lilac">
           <T size="heading">Make a reel</T>
