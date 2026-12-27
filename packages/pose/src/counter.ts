@@ -33,7 +33,7 @@ export const MORE = ['situp', 'triceps', 'raise', 'jack', 'legPress', 'legCurl',
   'deadBug', 'snowAngel', 'kneeLift', 'pullApart', 'deskPushup', 'chairSquat'] as const;
 export type CountId = ExerciseId | (typeof MORE)[number];
 export const RULES: Record<CountId, Rule> = {
-  squat: { needs: ['shoulder', 'hip', 'ankle'], value: drop('shoulder', 'ankle'), join: 'mean', least: 10, full: 30, standing: true, high: true, cue: EXERCISES.squat.partialCue },
+  squat: { needs: ['shoulder', 'hip', 'ankle'], value: drop('shoulder', 'ankle'), join: 'mean', least: 10, full: 24, standing: true, high: true, cue: EXERCISES.squat.partialCue },
   pushup: { needs: ['shoulder', 'wrist', 'hip'], value: drop('shoulder', 'wrist'), join: 'mean', least: 7.5, full: 15, lying: true, cue: EXERCISES.pushup.partialCue },
   curl: { needs: ['shoulder', 'wrist', 'hip'], value: drop('shoulder', 'wrist'), join: 'min', least: 15, full: 30, standing: true, cue: EXERCISES.curl.partialCue },
   press: { needs: ['shoulder', 'elbow', 'wrist', 'hip'], value: (at, s) => -angle(at('shoulder', s), at('elbow', s), at('wrist', s)), join: 'mean', least: 15, full: 50, overhead: true, standing: true, cue: EXERCISES.press.partialCue },

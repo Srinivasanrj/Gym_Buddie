@@ -1,21 +1,35 @@
-import { languageOf, softVoice, withoutContacts, type Language } from '@coachmate/rules';
-import { createAudioPlayer, setAudioModeAsync, type AudioPlayer } from 'expo-audio';
+import { languageOf, sentences, softVoice, type Language, type Persona } from '@coachmate/rules';
+import { createAudioPlayer, preload, setAudioModeAsync, type AudioPlayer, type AudioSource } from 'expo-audio';
 import * as Speech from 'expo-speech';
 import { Platform } from 'react-native';
 import { askServer, COACH_URL } from '../ai';
 import { findPhrase, keepPhrase } from './phrases';
+import { PACK } from './voicePack';
+import { PACK as BESTIE } from './voicePackBestie';
 
-// Sarvam's voice when the user agreed to it and it is there in time. Otherwise the device's own voice, so nothing waits.
-let owner: { name: string; workout: string | null; language: Language } | null = null; // null: only the device's voice
+// One person talks, never a mix. With the AI allowed, that is Sarvam's voice for every line, from the chat to the count.
+// Without it, or once Sarvam cannot be reached, it is the recorded voice that comes with the app, and it stays that until the next page.
+// In the chat, a line that this voice cannot say is only shown. The device's own voice is the last resort in a workout, where nobody reads.
+let owner: { workout: string | null; language: Language } | null = null; // null: Sarvam may not be used
+let lost = false; // Sarvam could not be reached on this page
 const kept = new Map<string, string>(); // phrases that are ready to play
 // The app's own lines are English. The server puts them into the user's language before they are spoken.
 const inLanguage = (text: string) => (owner && owner.language !== 'en-IN' && languageOf(text) === 'en-IN' ? owner.language : undefined);
-const keyOf = (text: string) => { const l = inLanguage(text); return l ? `${l}|${text}` : text; };
+const keyOf = (text: string) => { const l = inLanguage(text), key = l ? `${l}|${text}` : text; return persona === 'bestie' ? `bestie|${key}` : key; };
+let persona: Persona | null = null; // whose voice it is
+export function setVoicePersona(who: Persona | null): void { if (who === persona) return; hush(); persona = who; findSoftVoice(); }
+// The recorded sentences that make up this line, or null if one of them is missing.
+export function recorded(text: string): number[] | null {
+  const pack = persona === 'bestie' ? BESTIE : PACK;
+  if (text in pack) return [pack[text]];
+  const parts = sentences(text);
+  return parts.length && parts.every((p) => p in pack) ? parts.map((p) => pack[p]) : null;
+}
 let turn = 0, player: AudioPlayer | null = null;
 
 export function setVoiceOwner(who: typeof owner): void {
   if (who && !owner) setAudioModeAsync({ playsInSilentMode: true, interruptionMode: 'duckOthers', allowsRecording: false }).catch(() => {});
-  owner = COACH_URL ? who : null;
+  owner = COACH_URL ? who : null; lost = false;
 }
 
 export function hush(): void {
@@ -27,43 +41,48 @@ export function hush(): void {
 // A browser stays silent until the page has been touched once.
 export const mayTalk = () => Platform.OS !== 'web' || navigator.userActivation?.hasBeenActive !== false;
 let soft: string | undefined;
-export const findSoftVoice = () => { Speech.getAvailableVoicesAsync().then((all) => { soft = softVoice(all); }, () => {}); };
+// A count must come at once, so those sounds are loaded before the first rep.
+export const findSoftVoice = () => {
+  for (let n = 1; n <= 12; n++) { const sound = recorded(String(n)); if (sound) Promise.resolve(preload(sound[0])).catch(() => {}); } // in browsers it gives nothing back
+  Speech.getAvailableVoicesAsync().then((all) => { soft = softVoice(all, persona); }, () => {}); };
 function own(text: string, onEnd?: () => void) {
   const language = languageOf(text), english = language === 'en-IN', mine = turn;
   let over = false;
   const end = () => { if (over || mine !== turn) return; over = true; clearTimeout(late); onEnd?.(); };
   const late = setTimeout(end, 4000 + text.length * 120); // some devices never say that they have finished
   // Slower and a little higher sounds friendlier.
-  try { Speech.speak(text, { language: english ? 'en-US' : language, voice: english ? soft : undefined, rate: 0.95, pitch: 1.08, onDone: end, onError: end }); } catch (e) { console.warn('No voice on this device', e); end(); }
+  try { Speech.speak(text, { language: english ? 'en-US' : language, voice: english ? soft : undefined, rate: 0.95, pitch: persona === 'bro' ? 0.95 : 1.08, onDone: end, onError: end }); } catch (e) { console.warn('No voice on this device', e); end(); }
 }
-const START = 3000; // milliseconds a sound may take to start
-function play(uri: string, text: string, onEnd?: () => void) {
+const START = 5000; // milliseconds a sound may take to start
+// Plays the sounds one after the other.
+function play([source, ...rest]: AudioSource[], instead: () => void, onEnd?: () => void) {
   const mine = turn;
   let started = false;
-  const instead = () => { if (mine === turn && !started) { hush(); own(text, onEnd); } };
+  const failed = () => { if (mine !== turn || started) return; hush(); instead(); };
   try {
-    const p = createAudioPlayer({ uri }, { updateInterval: 100 });
+    const p = createAudioPlayer(source, { updateInterval: 50 });
     player = p;
     p.addListener('playbackStatusUpdate', (s) => {
       if (s.currentTime > 0 || s.didJustFinish) started = true;
-      if (s.didJustFinish && player === p) { player = null; p.remove(); onEnd?.(); }
+      if (s.didJustFinish && player === p) { player = null; p.remove(); if (rest.length) play(rest, () => onEnd?.(), onEnd); else onEnd?.(); }
     });
     p.play();
-    setTimeout(instead, START);
-  } catch (e) { console.warn('The sound could not be played', e); instead(); }
+    setTimeout(failed, START);
+  } catch (e) { console.warn('The sound could not be played', e); failed(); }
 }
 
 // onEnd: once the line has been said, unless another one took its place.
 // A new line always replaces the one before, so the voice never falls behind.
-// wait: for a longer line, a short wait for Sarvam's voice is fine. Counting never waits.
-export function say(text: string, { wait = false, onEnd }: { wait?: boolean; onEnd?: () => void } = {}): void {
+// chat: the words are on the screen as well, so it may take longer, and silence is better than another voice.
+export function say(text: string, { chat = false, onEnd }: { chat?: boolean; onEnd?: () => void } = {}): void {
   hush();
-  const ready = owner ? kept.get(keyOf(text)) : undefined, mine = turn;
-  if (ready) return play(ready, text, onEnd);
-  // A line with the user's name in it is never sent.
-  if (!owner || !wait || withoutContacts(text, owner.name) !== text) return own(text, onEnd);
-  askServer<{ id: string }>('/speak', { text, language: inLanguage(text) }, { workout: owner.workout, seconds: 2.5 })
-    .then(({ id }) => { if (mine === turn) play(`${COACH_URL}/audio/${id}.mp3`, text, onEnd); }, () => { if (mine === turn) own(text, onEnd); });
+  const mine = turn, last = () => { if (chat) onEnd?.(); else own(text, onEnd); };
+  const house = () => { const pack = inLanguage(text) ? null : recorded(text); if (pack) play(pack, last, onEnd); else last(); };
+  if (!owner || lost) return house();
+  const ready = kept.get(keyOf(text)), failed = () => { if (mine !== turn) return; if (chat) return onEnd?.(); lost = true; house(); };
+  if (ready) return play([{ uri: ready }], failed, onEnd);
+  askServer<{ id: string }>('/speak', { text, language: inLanguage(text), persona: persona ?? undefined }, { workout: owner.workout, seconds: chat ? 8 : 4 })
+    .then(({ id }) => { if (mine === turn) play([{ uri: `${COACH_URL}/audio/${id}.mp3` }], failed, onEnd); }, failed);
 }
 
 // Gets fixed phrases ready before they are needed. Stops at the first problem, and tries again next time.
@@ -72,9 +91,8 @@ export async function prepareVoice(phrases: readonly string[]): Promise<void> {
   let stopped = false;
   const work = async () => {
     for (let text = todo.shift(); text !== undefined && owner && owner.language === language && !stopped; text = todo.shift()) {
-      if (withoutContacts(text, owner.name) !== text) continue;
       try {
-        const key = keyOf(text), uri = await findPhrase(key) ?? await askServer<{ id: string }>('/speak', { text, language: inLanguage(text) }, { workout: owner.workout, seconds: 8 }).then<string>(({ id }) => keepPhrase(key, `${COACH_URL}/audio/${id}.mp3`));
+        const key = keyOf(text), uri = await findPhrase(key) ?? await askServer<{ id: string }>('/speak', { text, language: inLanguage(text), persona: persona ?? undefined }, { workout: owner.workout, seconds: 8 }).then<string>(({ id }) => keepPhrase(key, `${COACH_URL}/audio/${id}.mp3`));
         kept.set(key, uri);
       } catch { stopped = true; }
     }

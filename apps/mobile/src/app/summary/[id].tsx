@@ -1,10 +1,12 @@
 import { exercise } from '@coachmate/exercises';
+import { formLine } from '@coachmate/pose';
 import { onStop, outcome, replyProblem, summaryLine, SYMPTOMS, type SymptomId } from '@coachmate/rules';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { askServer, COACH_URL } from '../../ai';
 import { useLoad } from '../../features/useLoad';
 import { hasClips } from '../../platform/clips';
+import { LiveReport } from '../../features/LiveReport';
 import { WorkoutNote } from '../../features/WorkoutNote';
 import { useUser } from '../../state';
 import { Button, Card, Screen, T } from '../../ui/components';
@@ -15,7 +17,7 @@ const NOTES = { pending: 'Not started', skipped: 'Skipped', pain: 'Stopped becau
 export default function Summary() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { repo, user } = useUser(), router = useRouter();
-  const { data, error } = useLoad(useCallback(async () => ({ session: await repo.getSession(id), reel: hasClips && await repo.getReel(id) !== null }), [repo, id]));
+  const { data, error } = useLoad(useCallback(async () => ({ session: await repo.getSession(id), reel: hasClips && await repo.getReel(id) !== null, live: await repo.getLiveReport(id) }), [repo, id]));
   const s = data?.session;
   const symptom = SYMPTOMS.find((x) => x.id === s?.endReason)?.id as SymptomId | undefined;
   const pain = s?.items.some((i) => i.status === 'pain') ?? false;
@@ -49,9 +51,9 @@ export default function Summary() {
       {symptom && <Card tone="pink"><T size="heading">{onStop(symptom).title}</T><T>{onStop(symptom).message}</T></Card>}
       {s && (
         <Card tone="lime" rings={{ right: 60, top: 80 }}>
-          <T size="title">{line}</T>
+          <T size="title">{s.kind === 'free' ? 'Good session. Here is everything I saw.' : line}</T>
           <T bold>{minutes} {minutes === 1 ? 'minute' : 'minutes'}</T>
-          {s.kind !== 'plan' && <T>Guided by voice. These are the numbers I led, not measured, so they do not change your records or weights.</T>}
+          {s.kind !== 'plan' && s.kind !== 'free' && <T>Guided by voice. These are the numbers I led, not measured, so they do not change your records or weights.</T>}
           {s.lightened && <T>Today was a hard day, so it will not count against your next weights.</T>}
         </Card>
       )}
@@ -64,10 +66,12 @@ export default function Summary() {
           <Button kind="dark" title="See my reel" onPress={() => router.push(`/reel/${id}`)} />
         </Card>
       )}
-      {s?.items.map((i) => (
+      {s?.kind === 'free' && <LiveReport rows={data!.live} />}
+      {s?.kind !== 'free' && s?.items.map((i) => (
         <Card key={i.id}>
           <T bold>{exercise(i.exerciseId).name}</T>
           {i.logs.length > 0 && <T>{i.logs.map((l) => showSet(l, i.exerciseId, user.units)).join(', ')}</T>}
+          {formLine(i.logs.flatMap((l) => l.form ?? [])) && <T>{formLine(i.logs.flatMap((l) => l.form ?? []))}</T>}
           {(i.status !== 'pending' || i.logs.length === 0) && <T dim>{NOTES[i.status]}</T>}
         </Card>
       ))}

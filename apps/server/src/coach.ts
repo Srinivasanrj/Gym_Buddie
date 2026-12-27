@@ -1,15 +1,16 @@
 import { LIMITS } from '@coachmate/config';
 import { EXERCISES } from '@coachmate/exercises';
-import { goodChoice, isAiAction, isLanguage, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
+import { goodChoice, isNote, type Done, isAiAction, isLanguage, isPersona, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
 import { NoKeyError, type Ask, type Choice, type CoachModel, type PlanAsk, type PlanModel, type SummaryAsk, type Turn } from './model.ts';
 import type { Writer } from './ai.ts';
 import type { Extras, Sorted } from './extras.ts';
 import type { Translate } from './reelvoice.ts';
 import type { Spend } from './usage.ts';
 
-export type Answer = { status: number; body: { source: 'safety_rule'; symptom: SymptomId | null } | { source: 'ai'; reply: string; action: ActionId } | { error: 'bad_request' | 'no_key' | 'unusable' | 'unavailable' } };
+export type Answer = { status: number; body: { source: 'safety_rule'; symptom: SymptomId | null } | ({ source: 'ai'; reply: string; action: ActionId } & Done) | { error: 'bad_request' | 'no_key' | 'unusable' | 'unavailable' } };
 type Failure = Extract<Answer['body'], { error: string }>;
 
+const KNOWN = new Set(EXERCISES.map((e) => e.id));
 const text = (x: unknown, max: number): x is string => typeof x === 'string' && x.trim().length > 0 && x.length <= max;
 // Reads the messages the AI SDK's useChat sends. Only plain text is taken; anything else in them is refused.
 const turn = (m: unknown) => {
@@ -17,14 +18,17 @@ const turn = (m: unknown) => {
   if ((role !== 'user' && role !== 'assistant') || !Array.isArray(parts) || !parts.length || !parts.every((p) => p?.type === 'text' && typeof p.text === 'string')) return null;
   return { role: role === 'user' ? 'user' as const : 'coach' as const, text: parts.map((p) => p.text).join('') };
 };
+const ids = (x: unknown): x is string[] => Array.isArray(x) && x.length <= KNOWN.size && x.every((id) => typeof id === 'string' && KNOWN.has(id));
 export function readAsk(x: unknown): Ask | null {
-  const { style, facts, messages: sent } = (x ?? {}) as Record<string, unknown>, messages = Array.isArray(sent) ? sent.map(turn) : null;
+  const { persona, style, facts, options, messages: sent } = (x ?? {}) as Record<string, unknown>, messages = Array.isArray(sent) ? sent.map(turn) : null;
   if (style !== 'friendly' && style !== 'strict' && style !== 'funny') return null;
   if (!Array.isArray(facts) || facts.length > 40 || !facts.every((f) => text(f, 600))) return null;
   if (!messages?.length || messages.length > LIMITS.chat.history + 1) return null;
+  const { gym, home } = (options ?? {}) as { gym?: unknown; home?: unknown };
+  if (options !== undefined && !(ids(gym) && ids(home))) return null;
   const turns = messages.filter((m) => m !== null && text(m.text, 1000)) as Turn[];
   if (turns.length !== messages.length || turns[0].role !== 'user' || turns.at(-1)!.role !== 'user' || turns.at(-1)!.text.length > LIMITS.chat.messageMaxChars) return null;
-  return { style, facts, messages: turns.map((m) => ({ ...m, text: withoutContacts(m.text) })) };
+  return { ...(isPersona(persona) && { persona }), ...(ids(gym) && ids(home) && { options: { gym, home } }), style, facts, messages: turns.map((m) => ({ ...m, text: withoutContacts(m.text) })) };
 }
 
 export async function answer(input: unknown, model: CoachModel, spend?: Spend, sort?: Extras['sort']): Promise<Answer> {
@@ -35,7 +39,7 @@ export async function answer(input: unknown, model: CoachModel, spend?: Spend, s
   if (symptom) return { status: 200, body: { source: 'safety_rule', symptom } };
   try {
     // Sarvam Prism sorts the message at the same time. It can only make an answer safer or offer a better button, so without it the chat still works.
-    const sorting: Promise<Sorted | null> = sort ? sort(ask.messages.at(-1)!.text, spend ?? (() => {})).catch((e) => { console.warn(`Not sorted: ${e instanceof Error ? e.message.slice(0, 200) : 'unknown'}`); return null; }) : Promise.resolve(null);
+    const sorting: Promise<Sorted | null> = sort && !isNote(ask.messages.at(-1)!.text) ? sort(ask.messages.at(-1)!.text, spend ?? (() => {})).catch((e) => { console.warn(`Not sorted: ${e instanceof Error ? e.message.slice(0, 200) : 'unknown'}`); return null; }) : Promise.resolve(null);
     const [replied, sorted] = await Promise.allSettled([model.reply(ask, spend), sorting]), about = sorted.status === 'fulfilled' ? sorted.value : null;
     if (about?.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
     if (replied.status === 'rejected') throw replied.reason;
@@ -43,9 +47,14 @@ export async function answer(input: unknown, model: CoachModel, spend?: Spend, s
     if (r.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
     const problem = replyProblem(r.reply, ask.facts);
     if (problem) { console.warn(`Reply not used: ${problem}`); return { status: 502, body: { error: 'unusable' } }; }
-    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: actionFor(isAiAction(r.action) ? r.action : 'none', about) } };
+    const action = isAiAction(r.action) ? r.action : 'none', { memory, sessions, persona } = r;
+    return { status: 200, body: { source: 'ai', reply: tidy(r.reply), action: sessions ? action : actionFor(action, about), ...(memory && { memory }), ...(sessions && { sessions }), ...(persona && { persona }) } };
   } catch (e) { return failed(e); }
 }
+
+// The model sometimes adds the name of a button as a last, loose sentence. The app shows the button itself, so that sentence goes.
+const LOOSE = /(?<=[.!?…।]["”’]?)\s+(?:(?:see|choose|pick|select|open|check)\s+)?(?:(?:their|your|my|the)\s+)?(?:progress|plan|rest|today|lazy|busy|tired|none)[.!]?\s*$/i;
+export const tidy = (reply: string) => reply.trim().replace(LOOSE, '');
 
 // Pain never gets a button that starts a workout. A clear mood gets its own workout when the coach offered nothing.
 export function actionFor(action: ActionId, about: Sorted | null): ActionId {
@@ -60,7 +69,6 @@ export function failed(e: unknown): { status: number; body: Failure } {
   return e instanceof NoKeyError ? { status: 503, body: { error: 'no_key' } } : { status: 502, body: { error: 'unavailable' } };
 }
 
-const KNOWN = new Set(EXERCISES.map((e) => e.id));
 const known = (x: unknown): x is string => typeof x === 'string' && KNOWN.has(x);
 export function readPlan(x: unknown): PlanAsk | null {
   const { facts, workouts } = (x ?? {}) as { facts?: unknown; workouts?: unknown };

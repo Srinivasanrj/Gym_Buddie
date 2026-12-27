@@ -1,5 +1,5 @@
 import { exercise } from '@coachmate/exercises';
-import { CameraSet, checked, COUNTED, FrameClock, KIND_NAMES, proven, Recogniser, setDone, tipFor, WeightReader, type Kind, type Landmark } from '@coachmate/pose';
+import { CameraSet, checked, COUNTED, coachFor, FrameClock, KIND_NAMES, proven, Recogniser, setDone, tipFor, WeightReader, type Kind, type Landmark } from '@coachmate/pose';
 import { answerToOffer, countSaid, itemDone, showWeight, toKg, weightSaid } from '@coachmate/rules';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
@@ -16,6 +16,7 @@ type Weight = { itemId: string; kg: number | null; by: 'camera' | 'confirmed' | 
 type Question = { key: string; reps: number | null; by: 'camera' | 'user'; sure: boolean }; // sure: the number is clear, only the weight is missing
 type Options = { home: Home | null; act: (work: () => Promise<unknown>) => Promise<void>; held: boolean; tell: Tell; onUnwell: () => void; onJoke: () => void };
 
+export const CUE_AFTER = 500; // milliseconds after the number
 const ASK_UNTIL = 4; // a set that is already being counted is not interrupted to ask about the exercise
 const same = (a: object, b: object) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -48,7 +49,7 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
   const scanning = readable && on && !question && !doubt && (scan === item!.id || unread);
 
   const runKey = on && counted ? `${key}-${again}` : null, doubted = doubt && doubt.itemId === item?.id ? doubt : null, open = question?.key === key && on ? question : null;
-  const run = useMemo(() => (runKey && counted ? { cam: new CameraSet(counted, (text) => tell(text, { show: false }), goal), eyes: new Recogniser(undefined, !proven(counted === 'chairSquat' ? 'squat' : counted)), clock: new FrameClock(), film: clips ? makeFilm() : null } : null), [runKey, counted, goal, clips, tell]);
+  const run = useMemo(() => (runKey && counted ? { cam: new CameraSet(counted, (text) => tell(text, { show: false }), goal), eyes: new Recogniser(undefined, !proven(counted === 'chairSquat' ? 'squat' : counted)), clock: new FrameClock(), form: counted ? coachFor(counted) : null, film: clips ? makeFilm() : null } : null), [runKey, counted, goal, clips, tell]);
   const reader = useMemo(() => (scanning ? new WeightReader(units, known) : null), [scanning, units, known]);
   const [seen, setSeen] = useState<{ run: object; reps: number; message: string; place: boolean; name: string | null } | null>(null), [other, setOther] = useState<{ run: object; item: Item } | null>(null);
   const now = run && seen?.run === run ? seen : { reps: 0, message: 'Getting the camera ready…', place: true, name: null }, change = run && other?.run === run ? other.item : null;
@@ -59,7 +60,7 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
     if (!s || !item) return;
     const log: SetLog = { setNo: setNumber, weightKg: e!.usesWeight ? w : null, reps, repsLeft: null, countedBy: by };
     if (by === 'camera' && run) {
-      log.seen = { weightBy: mine?.by ?? null, confidence: mine?.confidence ?? null, countSure: sure, repSeconds: run.cam.repSeconds };
+      log.seen = { weightBy: mine?.by ?? null, confidence: mine?.confidence ?? null, countSure: sure, repSeconds: run.cam.repSeconds, faults: run.form?.faults ?? [] };
       run.film?.keep({ sessionId: s.id, itemId: item.id, setNo: setNumber }, run.cam.marks).catch((x) => console.warn('No clip for this set', x));
     }
     try {
@@ -217,6 +218,9 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
       if (!run || stopped) return;
       run.clock.seen(t); run.film?.saw(landmarks, t, people ?? 1, run.cam.view.reps > 0); run.cam.frame(landmarks, aspect, t, people, ms);
       if (run.eyes.frame(landmarks, aspect, t) && run.eyes.kind === look) run.cam.recognised();
+      // The number of the rep is said first, then the correction. Nothing is said about a set that is over.
+      const cue = (people ?? 1) > 1 ? null : run.form?.frame(landmarks, aspect, t)?.say;
+      if (cue) setTimeout(() => { if (!run.cam.end && !run.cam.view.message.startsWith('Not counted')) tell(cue, { show: false }); }, CUE_AFTER);
     },
   };
 }

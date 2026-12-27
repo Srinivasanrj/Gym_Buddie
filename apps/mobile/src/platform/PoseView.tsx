@@ -13,7 +13,7 @@ export type Facing = 'front' | 'back';
 export type PoseViewProps = { film?: Film | null; active: boolean; facing: Facing; onFrame: (landmarks: Landmark[], aspect: number, seconds: number, thinkMs: number, people?: number) => void; onEngine?: (engine: string) => void; onProblem: (message: string) => void };
 
 const JOINTS: OverlayConfig['only'] = ['leftShoulder', 'rightShoulder', 'leftElbow', 'rightElbow', 'leftWrist', 'rightWrist', 'leftHip', 'rightHip', 'leftKnee', 'rightKnee', 'leftAnkle', 'rightAnkle'];
-const OVERLAY: OverlayConfig = { color: '#DDF35B', lineWidth: 5, pointRadius: 5, only: JOINTS };
+const OVERLAY: OverlayConfig = { color: '#FFFFFF', lineWidth: 4, pointRadius: 6, only: JOINTS };
 const LIVE = { mode: 'live' } as const;
 
 export function toLandmarks({ landmarks: f }: PoseFrame): Landmark[] {

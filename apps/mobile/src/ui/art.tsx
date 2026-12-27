@@ -44,8 +44,7 @@ export function Squatter({ height, shirt, dumbbell, label }: { height: number; s
 }
 
 const ICONS = {
-  index: 'M4 11 12 4l8 7v9H4zM10 20v-6h4v6',
-  coach: 'M4 5h16v11H11l-5 4v-4H4z',
+  index: 'M4 5h16v11H11l-5 4v-4H4z',
   profile: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 21c0-4 3.5-6 8-6s8 2 8 6',
   next: 'M9 5l7 7-7 7',
   progress: 'M6 20v-7M12 20V4M18 20v-11',

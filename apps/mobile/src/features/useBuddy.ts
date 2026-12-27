@@ -1,5 +1,5 @@
 import { LIMITS } from '@coachmate/config';
-import { answerToOffer, buddyLines, buddyTurn, homeCommand, isOwnVoice, moodInText, quickLine, replyProblem, urgentInText, wantsQuiet, withoutContacts, type BuddyLine, type DayMode, type HomeCommand, type Mood, type SymptomId } from '@coachmate/rules';
+import { answerToOffer, buddyLines, buddyTurn, homeCommand, isOwnVoice, learnedReply, learnFrom, moodInText, quickLine, replyProblem, urgentInText, wantsQuiet, withoutContacts, type BuddyLine, type DayMode, type HomeCommand, type Mood, type SymptomId } from '@coachmate/rules';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { askFriend, COACH_URL, type FriendTurn } from '../ai';
 import { hush, mayTalk, say, setVoiceOwner } from '../platform/voice';
@@ -15,7 +15,7 @@ export type Said = { text: string; by: 'app' | 'ai'; asked?: string; offer?: Day
 export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart: (mode: DayMode) => void) {
   const { repo, user } = useApp();
   const [on, setOn] = useState(true), [said, setSaid] = useState<Said | null>(null), [talking, setTalking] = useState(false), [thinking, setThinking] = useState<string | null>(null);
-  const [line] = useState(() => buddyLines());
+  const [pick] = useState(() => buddyLines()), persona = user?.persona ?? null, line = useCallback((kind: BuddyLine) => pick(kind, persona), [pick, persona]);
   const [waiting, setWaiting] = useState(false); // the user is talking, or gets an answer: a guided workout waits
   const now = useRef({ own: null as ((text: string) => string | null) | null, work: null as ((command: HomeCommand) => string | null) | null, lines: [] as { text: string; at: number }[], shown: 0, on: true, mood: 'away' as Mood, doing: '', at: 0, unanswered: 0, talking: false, thinking: false, speaking: false, offer: null as DayMode | null, lost: false, muted: false, turn: 0, turns: [] as FriendTurn[] });
 
@@ -35,9 +35,9 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
     const end = () => { if (turn !== s.turn) return; s.speaking = false; s.at = Date.now(); then?.(); };
     if (!s.on || !mayTalk()) return end();
     s.speaking = true; s.lines = [...s.lines.slice(-7), { text, at: Date.now() }];
-    say(text, { wait: show || text.length > 25, onEnd: end });
+    say(text, { onEnd: end });
   }, []);
-  const tellOne = useCallback((kind: BuddyLine, then?: () => void) => tell(line(kind), { then }), [tell, line]);
+  const tellOne = useCallback((kind: BuddyLine, then?: () => void, before = '') => tell(before + line(kind), { then }), [tell, line]);
 
   const stopTalking = useCallback((kind?: BuddyLine) => {
     const s = now.current;
@@ -51,7 +51,7 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
     s.turns = [...s.turns, { role: 'user' as const, text: withoutContacts(text, user?.name).slice(0, LIMITS.chat.messageMaxChars) }].slice(-LIMITS.chat.history + 1);
     while (s.turns[0].role !== 'user') s.turns.shift();
     try {
-      const got = await askFriend(s.turns, facts);
+      const got = await askFriend(s.turns, facts, user?.persona ?? null);
       if (got.danger) return got;
       if (replyProblem(got.text, facts)) throw new Error('The answer broke a rule.');
       s.turns = [...s.turns, { role: 'assistant', text: got.text }];
@@ -89,6 +89,12 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
             try { offering(user ? (await repo.giveMood(mood, text))[1].text : quickLine(mood, 'friendly'), 'app', mood, text); } catch (e) { tell(e instanceof Error ? e.message : 'That did not work. Try again.', { asked: text, then: go }); }
             return;
           }
+        }
+        // What the user says about themselves is remembered here too.
+        const learned = user && learnFrom(text);
+        if (learned) {
+          try { await repo.learn(learned, today()); } catch (e) { console.warn('That was not remembered', e); }
+          if (learned.minor || learned.health || learned.sore || learned.days) return tell(learnedReply(learned, false).text, { asked: text, then: go });
         }
         s.thinking = true; setThinking(text);
         const turn = ++s.turn, still = () => (now.current.work !== null) === working && (working || now.current.talking);
@@ -139,11 +145,11 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
       const s = now.current;
       s.talking = true; s.lost = s.muted = false; s.unanswered = 0; s.turns = []; setTalking(true);
       // From now on it is Sarvam's voice, already for the first question.
-      try { setVoiceOwner({ name: user?.name ?? '', workout: null, language: await repo.coachLanguage() }); } catch (e) { console.warn('The language is not known', e); }
+      try { setVoiceOwner({ workout: null, language: await repo.coachLanguage() }); } catch (e) { console.warn('The language is not known', e); }
       const allowed = await hearAll(null);
       if (!s.talking) return;
       if (allowed) tellOne('ask'); else { stopTalking(); setSaid({ text: 'The microphone is turned off for this app. You can allow it in your settings.', by: 'app' }); }
-    }, [tellOne, hearAll, stopTalking, repo, user]),
+    }, [tellOne, hearAll, stopTalking, repo]),
     stopTalking,
     // A guided workout: the microphone stays on until it ends. onCommand gives back what to say.
     // own: words with a meaning in this workout only. listen: the user has agreed to the microphone.

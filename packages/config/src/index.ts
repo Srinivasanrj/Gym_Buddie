@@ -1,9 +1,11 @@
 // Limits that can be tuned without touching the rules themselves.
 export const LIMITS = {
   minAge: 18,
+  // What a workout made by the AI may contain: least and most.
+  custom: { sets: { beginner: 3, most: 5 }, reps: [5, 20], seconds: [15, 90], warmUp: [60, 300], rest: [15, 180], minutes: [3, 120], exercises: 10, sessions: 5 },
   reps: { aim: 10, least: 8 }, // a set stops at 10. Under 8 counts as too heavy
   resumeHours: 4, // a workout left open longer than this does not start by itself when the app opens
-  cameraRest: 60, // seconds between sets when the camera is used without a plan
+  cameraRest: 60, // seconds of rest before the buddy offers the next set, when there is no plan
   buddy: { first: 12, again: 22, most: 6 }, // seconds of quiet before the coach says something, and how often without an answer
   // Most strength days a week; further free days become mobility days.
   strengthDays: { beginner: 3, intermediate: 5 },

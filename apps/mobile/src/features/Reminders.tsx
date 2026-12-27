@@ -26,7 +26,7 @@ export function Reminders() {
     return () => { sub.remove(); refresh = () => {}; };
   }, [repo, user, path]);
   useEffect(() => onReminderTap(() => {
-    void repo.openReminder().catch(console.error).then(() => router.navigate({ pathname: '/coach', params: { opened: String(Date.now()) } }));
+    void repo.openReminder().catch(console.error).then(() => router.navigate({ pathname: '/', params: { opened: String(Date.now()) } }));
   }), [repo, router]);
   return null;
 }

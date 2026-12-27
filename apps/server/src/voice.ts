@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAMERA_PHRASES } from '@coachmate/pose';
-import { BUDDY_PHRASES, GUIDE_PHRASES, languageOf } from '@coachmate/rules';
+import { BUDDY_PHRASES, GUIDE_PHRASES, languageOf, type Persona } from '@coachmate/rules';
 import { WebSocket } from 'ws';
 import { SARVAM } from './config.ts';
 import type { Translate } from './reelvoice.ts';
@@ -13,15 +13,15 @@ import type { Spend } from './usage.ts';
 const KEEP = fileURLToPath(new URL('../data/voice/', import.meta.url));
 const COMMON = new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES, ...BUDDY_PHRASES]);
 
-export type Speaker = { stored(text: string, language?: string): Promise<Uint8Array | null>; speak(text: string, spend: Spend, language?: string): Promise<ReadableStream<Uint8Array>> };
+export type Speaker = { stored(text: string, language?: string, persona?: Persona): Promise<Uint8Array | null>; speak(text: string, spend: Spend, language?: string, persona?: Persona): Promise<ReadableStream<Uint8Array>> };
 // language: the one the user picked. An English line is put into it first, by Sarvam Translate.
 export function speaker(key: string, { fetcher = fetch, dir = KEEP, translate }: { fetcher?: typeof fetch; dir?: string; translate?: Translate } = {}): Speaker {
-  const place = (text: string, asked?: string) => { const language = asked ?? languageOf(text), own = SARVAM.voices[language], model = own ? SARVAM.models.speak : SARVAM.models.speakMore, voice = own ?? SARVAM.voiceMore; return { language, model, voice, file: join(dir, `${createHash('sha256').update(JSON.stringify([model, voice, language, text])).digest('hex')}.mp3`) }; };
+  const place = (text: string, asked?: string, persona: Persona = 'bro') => { const language = asked ?? languageOf(text), model = SARVAM.models.speak, voice = SARVAM.voices[persona]; return { language, model, voice, file: join(dir, `${createHash('sha256').update(JSON.stringify([model, voice, language, text])).digest('hex')}.mp3`) }; };
   return {
     // Only the app's own fixed phrases are ever kept. What the coach says to a person is not.
-    stored: async (text, asked) => (COMMON.has(text) ? readFile(place(text, asked).file).catch(() => null) : null),
-    async speak(text, spend, asked) {
-      const { language, model, voice, file } = place(text, asked);
+    stored: async (text, asked, persona) => (COMMON.has(text) ? readFile(place(text, asked, persona).file).catch(() => null) : null),
+    async speak(text, spend, asked, persona) {
+      const { language, model, voice, file } = place(text, asked, persona);
       const words = translate && language !== 'en-IN' && languageOf(text) === 'en-IN' && /[a-z]/i.test(text) ? await translate(text, language, spend) : text;
       const res = await fetcher(`${SARVAM.api}/text-to-speech/stream`, {
         method: 'POST', headers: { 'api-subscription-key': key, 'Content-Type': 'application/json' }, signal: AbortSignal.timeout(SARVAM.timeouts.speak * 4),
