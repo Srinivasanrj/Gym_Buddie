@@ -2,6 +2,9 @@
 export const LIMITS = {
   minAge: 18,
   reps: { aim: 10, least: 8 }, // a set stops at 10. Under 8 counts as too heavy
+  resumeHours: 4, // a workout left open longer than this does not start by itself when the app opens
+  cameraRest: 60, // seconds between sets when the camera is used without a plan
+  buddy: { first: 12, again: 22, most: 6 }, // seconds of quiet before the coach says something, and how often without an answer
   // Most strength days a week; further free days become mobility days.
   strengthDays: { beginner: 3, intermediate: 5 },
   warmUpMinMinutes: 15,   // shorter gym and home workouts skip the separate warm-up

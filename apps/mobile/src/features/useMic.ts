@@ -11,7 +11,7 @@ const PROBLEMS: Record<string, string> = {
   network: 'Speech needs the internet on this device. Please type instead.',
   busy: 'The microphone is busy. Try again in a moment.',
 };
-const NOTHING = 'I did not hear anything. Try again, or type instead.';
+export const NOTHING = 'I did not hear anything. Try again, or type instead.';
 const available = () => { try { return Mic.isRecognitionAvailable(); } catch { return false; } };
 const OPEN = 4000, QUIET = 12_000; // milliseconds to connect, and to wait for the first word
 
@@ -64,6 +64,8 @@ export function useMic(onHeard: (text: string) => void, onProblem: (text: string
   };
   return {
     canListen: online || deviceCan, listening, heard, start,
+    // Stops at once and throws away what was heard.
+    cancel: () => { const s = socket.current; socket.current = null; last.current = ''; s?.close(); silence(); try { Mic.abort(); } catch { /* it was not listening */ } setListening(false); setHeard(''); },
     stop: () => { const s = socket.current; if (s?.readyState === WebSocket.OPEN) { silence(); s.send(JSON.stringify({ event: 'end' })); } else if (s) { socket.current = null; s.close(); silence(); setListening(false); setHeard(''); } else Mic.stop(); },
   };
 }

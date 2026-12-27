@@ -607,3 +607,10 @@ test('a workout note is kept without names or numbers to call, reaches the coach
   assert.equal(await repo.stepLanguage(), null);
   await repo.setStepLanguage('mr-IN'); assert.equal(await repo.stepLanguage(), 'mr-IN');
 });
+test('a warning sign is remembered before there is a profile, until the user was checked', async () => {
+  const repo = await openRepo(wrap(new DatabaseSync(':memory:')), randomUUID);
+  assert.equal(await repo.openUrgent(), null);
+  await repo.reportSafety('pain'); assert.equal(await repo.openUrgent(), null);
+  await repo.reportSafety('dizziness'); assert.equal((await repo.openUrgent())!.symptom, 'dizziness');
+  await repo.resolveUrgent(); assert.equal(await repo.openUrgent(), null);
+});

@@ -566,6 +566,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     skipExercise: (sessionId: string, itemId: string) => change(() => stopItem(sessionId, itemId, 'skipped')),
     endSession: (sessionId: string, reason: 'finished' | 'ended_early') => change(() => end(sessionId, reason)),
 
+    // Also known without a profile, because the camera opens before there is one.
+    openUrgent: async (): Promise<{ symptom: SymptomId } | null> => (await db.all<{ symptom: SymptomId }>('SELECT symptom FROM safety_events WHERE resolved_at IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1'))[0] ?? null,
     // Carries out exactly what the Safety Agent decides. An urgent symptom ends the workout and pauses training until the user says they were checked.
     reportSafety: (reason: StopReason, sessionId: string | null = null, itemId: string | null = null) => change(async () => {
       const { commands } = await emit({ type: 'safety.reported', sessionId, itemId, reason });
