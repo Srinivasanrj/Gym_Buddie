@@ -1,9 +1,10 @@
 import { LIMITS } from '@coachmate/config';
 import { exercise } from '@coachmate/exercises';
 import { addDays, FOCUS_NAMES, onStop, SYMPTOMS, WEEKDAYS, weekday, weekStart } from '@coachmate/rules';
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
+import { opening } from '../../features/CameraFirst';
 import { useLoad } from '../../features/useLoad';
 import { today, useUser } from '../../state';
 import { Squatter } from '../../ui/art';
@@ -27,6 +28,7 @@ export default function Home() {
     };
   }, [repo, user]));
   const act = async (work: () => Promise<unknown>) => { try { await work(); setProblem(null); } catch (e) { console.error(e); setProblem(e instanceof Error ? e.message : String(e)); } };
+  if (!opening.done && !user.urgent) return <Redirect href="/camera" />;
   if (!data) return <Screen inTabs>{error && <T bold>{error}</T>}</Screen>;
 
   const { day, active, done, next } = data, workout = data.workout ?? (done ? null : next), early = workout !== null && workout.date !== day;
@@ -35,14 +37,14 @@ export default function Home() {
   const view: Shown = user.urgent ? {
     tone: 'pink', title: 'Training is paused', line: `You reported: ${SYMPTOMS.find((x) => x.id === user.urgent!.symptom)!.label.toLowerCase()}. ${onStop(user.urgent.symptom).message}`,
     button: 'I have been checked', onPress: () => setChecking(true),
-  } : active ? { tone: 'lime', title: 'Carry on', line: 'Your workout is still open.', button: 'Continue', onPress: () => router.push(`/workout/${active}`) }
+  } : active ? { tone: 'lime', title: 'Carry on', line: 'Your workout is still open.', button: 'Continue', onPress: () => router.push('/camera?go=1') }
     : done ? { tone: 'lilac', title: 'Done today', line: `Nice work, ${user.name}. Rest, eat well and sleep.` }
       : workout ? {
         tone: 'lime', title: FOCUS_NAMES[workout.focus], line: early ? `Planned for ${WEEKDAYS[weekday(workout.date)]}. Today is free, or start it now.` : minutes!,
-        button: 'Start', onPress: () => act(async () => router.push(`/workout/${await repo.startSession(workout.id, day)}`)),
+        button: 'Start', onPress: () => act(async () => { await repo.startSession(workout.id, day); router.push('/camera?go=1'); }),
       } : { tone: 'grey', title: 'No workout planned', line: 'Add free days in Profile, under Weekly routine.' };
 
-  const quick = (mode: 'lazy' | 'busy') => act(async () => { const id = await repo.startQuick(mode, day); setAway(false); router.push(`/workout/${id}`); });
+  const quick = (mode: 'lazy' | 'busy') => act(async () => { await repo.startQuick(mode, day); setAway(false); router.push('/camera?go=1'); });
   // Home and office workouts only show up once the user says they are not going to the gym.
   const gym = !user.urgent && !active && !done && workout?.place === 'gym';
   const notGoing = away && gym && (
@@ -75,6 +77,7 @@ export default function Home() {
           {!user.urgent && <Squatter height={230} shirt="#8C74F5" dumbbell={!!workout?.exercises.some((e) => exercise(e.exerciseId).usesWeight)} />}
         </View>
         {view.button && <Button big kind="dark" title={view.button} onPress={view.onPress!} />}
+        <Button title="Open the camera" onPress={() => router.push('/camera')} />
         {gym && <View style={{ alignItems: 'center' }}><Button small title="Not going to the gym" onPress={() => { setProblem(null); setAway(true); }} /></View>}
       </Card>
     </Screen>

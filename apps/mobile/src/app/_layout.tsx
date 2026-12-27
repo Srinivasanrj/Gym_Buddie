@@ -56,9 +56,10 @@ function Routes({ ready }: { ready: boolean }) {
           <Stack.Screen name="reel/[id]" />
           <Stack.Screen name="profile/settings" />
           <Stack.Screen name="profile/camera-test" />
-          <Stack.Screen name="workout/[id]" options={{ gestureEnabled: false }} />
           <Stack.Screen name="summary/[id]" options={{ gestureEnabled: false }} />
         </Stack.Protected>
+        {/* Without a profile this is the first page there is, so the app opens with the camera. */}
+        <Stack.Screen name="camera" />
         <Stack.Protected guard={!ready}>
           <Stack.Screen name="onboarding" />
         </Stack.Protected>

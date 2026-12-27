@@ -15,10 +15,10 @@ export const SARVAM = {
     sort: env.SARVAM_SORT_MODEL || 'sarvam-prism', // what a chat message is about
   },
   hear: { mode: 'codemix', language: 'auto', maxSeconds: 45, silenceMs: 1000 },
-  // Voices belong to one speech model. A language that is not listed gets the model's own default voice.
+  // The voices the user chose, as in the demo video. Voices belong to one speech model. A language that is not listed gets the model's own default voice.
   voices: { 'en-IN': 'ashwin_en_sports', 'hi-IN': 'ratan_hi_sports', 'ta-IN': 'arun_ta_customer' } as Record<string, string>,
   timeouts: { chat: 10_000, plan: 45_000, speak: 6_000, sort: 3_000, read: 60_000, translate: 6_000, dub: 240_000 }, // milliseconds
-  voiceMore: 'shubh', dubVoice: 'ishita',
+  voiceMore: 'ishita', dubVoice: 'ishita',
   // How sure Prism must be, from 0 to 1. Danger needs less certainty than a mood, because missing it is worse.
   sort: { urgent: 0.5, harm: 0.5, need: 0.6 },
   // What the whole server may spend in a day, so a mistake cannot run up a bill.

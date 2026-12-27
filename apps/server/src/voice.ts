@@ -4,14 +4,14 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CAMERA_PHRASES } from '@coachmate/pose';
-import { GUIDE_PHRASES, languageOf } from '@coachmate/rules';
+import { BUDDY_PHRASES, GUIDE_PHRASES, languageOf } from '@coachmate/rules';
 import { WebSocket } from 'ws';
 import { SARVAM } from './config.ts';
 import type { Translate } from './reelvoice.ts';
 import type { Spend } from './usage.ts';
 
 const KEEP = fileURLToPath(new URL('../data/voice/', import.meta.url));
-const COMMON = new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES]);
+const COMMON = new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES, ...BUDDY_PHRASES]);
 
 export type Speaker = { stored(text: string, language?: string): Promise<Uint8Array | null>; speak(text: string, spend: Spend, language?: string): Promise<ReadableStream<Uint8Array>> };
 // language: the one the user picked. An English line is put into it first, by Sarvam Translate.

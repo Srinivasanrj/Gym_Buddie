@@ -35,14 +35,14 @@ export default function Coach() {
   useCoachVoice(chat.allowed, null);
   const listen = async () => { if (mic.listening) return mic.stop(); if (await repo.micExplained()) await mic.start(); else setAsking({ kind: 'mic' }); };
 
-  const begin = (mode: 'lazy' | 'busy' | 'tired') => chat.run(async () => { router.push(`/workout/${await repo.startQuick(mode, today())}`); });
+  const begin = (mode: 'lazy' | 'busy' | 'tired') => chat.run(async () => { await repo.startQuick(mode, today()); router.push('/camera?go=1'); });
   const STEPS: Record<Step, () => void> = {
     home: () => router.navigate('/'), plan: () => router.push('/profile/routine'), progress: () => router.push('/profile/progress'),
     start_lazy: () => begin('lazy'), start_busy: () => begin('busy'), start_tired: () => begin('tired'),
     start_today: () => chat.run(async () => {
       const day = today(), w = (await repo.getWeek(weekStart(day))).find((x) => x.date === day && x.kind === 'plan' && x.status === 'planned');
       if (!w) return chat.say('There is nothing left to do today. Enjoy the rest.');
-      router.push(`/workout/${await repo.startSession(w.id)}`);
+      await repo.startSession(w.id); router.push('/camera?go=1');
     }),
     snooze: () => chat.run(async () => {
       const until = Date.now() + LIMITS.reminders.snoozeMinutes * 60_000;

@@ -27,7 +27,7 @@ test('the coach’s fixed lines are spoken in the language the user picked', asy
   const f = fake((s) => (s.url.endsWith('/translate') ? { translated_text: '10 రెప్స్. విశ్రాంతి తీసుకోండి.' } : new Response('SOUND')));
   const v = speaker('secret', { fetcher: f.fetcher, dir: 'nowhere', translate: f.all.translate });
   assert.equal(await new Response(await v.speak('Something new for you.', f.spend, 'te-IN')).text(), 'SOUND');
-  assert.deepEqual([f.sent[0].body.target_language_code, f.sent[0].body.model, f.sent[1].body.text, f.sent[1].body.language_code, f.sent[1].body.model, f.sent[1].body.speaker], ['te-IN', 'sarvam-translate:v1', '10 రెప్స్. విశ్రాంతి తీసుకోండి.', 'te-IN', 'bulbul:v3', 'shubh']);
+  assert.deepEqual([f.sent[0].body.target_language_code, f.sent[0].body.model, f.sent[1].body.text, f.sent[1].body.language_code, f.sent[1].body.model, f.sent[1].body.speaker], ['te-IN', 'sarvam-translate:v1', '10 రెప్స్. విశ్రాంతి తీసుకోండి.', 'te-IN', 'bulbul:v3', 'ishita']);
   await (await v.speak('7', f.spend, 'hi-IN')).cancel();
   assert.deepEqual([f.sent.length, f.sent[2].body.text, f.sent[2].body.model], [3, '7', 'bulbul:v4-flash'], 'a number needs no translation');
 });

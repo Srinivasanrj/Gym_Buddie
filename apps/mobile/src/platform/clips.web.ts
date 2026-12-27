@@ -14,7 +14,7 @@ type Part = { from: number; to: number; video: Promise<Blob> };
 
 export function makeFilm(): Film | null {
   if (!hasClips) return null;
-  let parts: Part[] = [], recorder: MediaRecorder | null = null, poses: Pose[] = [], source: MediaStream | null = null, crowd = false, dropped = false;
+  let parts: Part[] = [], recorder: MediaRecorder | null = null, poses: Pose[] = [], source: MediaStream | null = null, crowd = false, others = 0, dropped = false;
   const stop = () => { if (recorder && recorder.state !== 'inactive') recorder.stop(); recorder = null; };
   const drop = () => { dropped = true; stop(); parts = []; poses = []; };
   const film: Film = {
@@ -35,10 +35,11 @@ export function makeFilm(): Film | null {
       } catch (e) { console.warn('No clip for this set', e); }
     },
     stop,
-    // Another person in the picture: nothing from this set is kept.
+    // Another person in the picture: nothing from this set is kept. Two pictures in a row, because the body finder now and then sees somebody who is not there, for a single picture.
     saw(landmarks, t, people, busy) {
       if (dropped) return;
-      if (people > 1) { crowd = true; drop(); return; }
+      others = people > 1 ? others + 1 : 0;
+      if (others > 1) { crowd = true; drop(); return; }
       if (!busy && recorder && source && t - parts[parts.length - 1].from > WAIT) { stop(); parts = []; poses = []; film.start(source); }
       poses.push({ t, xy: JOINTS.flatMap((j) => joint(landmarks[j])) });
     },
