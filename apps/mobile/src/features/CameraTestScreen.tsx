@@ -230,7 +230,7 @@ function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null
 type Count = { big: string; unit: string; small: string };
 const AIM = LIMITS.reps.aim, MOVING = 7000; // milliseconds after a rep in which the set is still going
 type Buddy = ReturnType<typeof useBuddy>;
-type First = { plan: string; onPlan: () => void; onHurt: () => void; onAgreed: () => void; onQuick: (mode: DayMode) => void; start?: { title: string; onPress: () => void } | null; onSummary?: (() => void) | null };
+type First = { blind?: boolean; plan: string; onPlan: () => void; onHurt: () => void; onAgreed: () => void; onQuick: (mode: DayMode) => void; start?: { title: string; onPress: () => void } | null; onSummary?: (() => void) | null };
 const reps = (n: number) => ({ big: String(n), unit: n === 1 ? 'rep' : 'reps' });
 const clockTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & Count & { onDone: () => void; onCancel?: () => void; onNext?: () => void; onFacing?: (f: Facing) => void; buddy?: Buddy; first?: First; home?: HomeControls; sheet?: ReactNode };
@@ -257,21 +257,22 @@ function Stage({ first, buddy, home, sheet, big, unit, small, onDone, onCancel, 
   }, [silent, hello]);
   const [asking, setAsking] = useState(false), working = !!home, gym = home?.gym ?? null;
   const agreed = useCallback((yes: boolean) => { setAsking(false); if (!yes) return; first?.onAgreed(); if (working) buddy?.hear(true, null); else void buddy?.talk(); }, [buddy?.talk, buddy?.hear, working]); // eslint-disable-line react-hooks/exhaustive-deps -- the functions in buddy never change
+  const blind = first?.blind ?? false, counts = blind && gym && !gym.timed && !gym.resting; // blind: no camera, so the user counts
   const said = buddy?.said, mine = !buddy ? null : buddy.words || buddy.thinking || said?.asked, theirs = buddy?.thinking || buddy?.words ? null : said;
   const turn = () => { const next = facing === 'front' ? 'back' : 'front'; setFacing(next); onFacing?.(next); };
   return (
     <View style={{ flex: 1, backgroundColor: '#000000' }}>
-      {gym?.scan ? <WeightCamera active={front && !sheet} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : <PoseView active={front} facing={facing} film={gym?.film} {...camera} />}
+      {gym?.scan ? <WeightCamera active={front && !sheet} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : !blind && <PoseView active={front} facing={facing} film={gym?.film} {...camera} />}
       <View style={{ position: 'absolute', top: inset.top + 16, left: 16, right: 16, alignItems: 'center', gap: 10 }}>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20 }}>
-          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: front ? '#FF453A' : '#8E8E93' }} />
-          <T color="#FFFFFF">{!front ? 'Camera off' : gym?.filming ? 'Recording. Stays on this device' : 'Camera on. Not recording'}</T>
+          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: front && !blind ? '#FF453A' : '#8E8E93' }} />
+          <T color="#FFFFFF">{!front || blind ? 'Camera off' : gym?.filming ? 'Recording. Stays on this device' : 'Camera on. Not recording'}</T>
         </View>
         <View style={{ backgroundColor: '#000B', paddingHorizontal: 28, paddingVertical: 8, borderRadius: 28, alignItems: 'center' }}>
           <T size="huge" color="#DDF35B" style={{ fontSize: !home || big.length < 2 ? 112 : big.length < 3 ? 92 : 68, lineHeight: 124 }}>{big}</T>
           <T size="heading" color="#DDF35B">{unit}</T>
           <T color="#FFFFFF" live style={{ textAlign: 'center' }}>{small}</T>
-          {home?.note && <T bold color="#FFFFFF" live style={{ textAlign: 'center' }}>{home.note}</T>}
+          {counts ? <T bold color="#FFFFFF" style={{ textAlign: 'center' }}>Do your set, then tap Count myself.</T> : home?.note && <T bold color="#FFFFFF" live style={{ textAlign: 'center' }}>{home.note}</T>}
         </View>
         {gym?.weight && (
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000B', padding: 4, borderRadius: 26 }}>
@@ -304,7 +305,7 @@ function Stage({ first, buddy, home, sheet, big, unit, small, onDone, onCancel, 
           <T size="small" color="#C9C9CF">I set the pace. The camera does not check this {gym ? 'exercise' : 'workout'}. Go slower if you need to.</T>
         </View>
       )}
-      {home?.tip && !said?.asked && <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 }}><T size="small" color="#FFFFFF" style={{ textAlign: 'center' }}>{home.tip}</T></View>}
+      {home?.tip && !blind && !said?.asked && <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 }}><T size="small" color="#FFFFFF" style={{ textAlign: 'center' }}>{home.tip}</T></View>}
       {first && !home && big === '0' && !said?.asked && (
         <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, gap: 4 }}>
           <T size="small" color="#FFFFFF" style={{ textAlign: 'center' }}>For adults. Stop if you feel pain or unwell. No picture leaves this device. Make sure nobody else is in view.</T>
@@ -313,12 +314,12 @@ function Stage({ first, buddy, home, sheet, big, unit, small, onDone, onCancel, 
       <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: first ? 'center' : 'space-between' }}>
         {gym?.scan ? <Pill title="I’ll set it myself" onPress={gym.scan.onStop} /> : gym?.resting ? <><Pill title="Next set" onPress={gym.onRest} /><Pill title="Fix last set" onPress={gym.onFix} /></> : gym?.onDone && <Pill title={gym.reps || gym.timed ? 'Set done' : 'Count myself'} onPress={gym.onDone} />}
         {home && <>{(!gym || home.held || gym.timed) && <Pill title={home.held ? 'Carry on' : 'Pause'} onPress={home.onHold} />}<Pill title="Skip" onPress={home.onSkip} /><Pill title="End workout" onPress={home.onEnd} /></>}
-        {gym?.askFilm && <Pill title="Film it" onPress={gym.askFilm} />}
+        {gym?.askFilm && !blind && <Pill title="Film it" onPress={gym.askFilm} />}
         {home && buddy?.canTalk && <Pill title={buddy.hears ? 'Mic off' : 'Mic on'} onPress={() => { if (buddy.hears || home.mayHear) home.onHear(!buddy.hears); else setAsking(true); }} />}
         {!home && first?.start && <Pill title={first.start.title} onPress={first.start.onPress} />}
         {!home && first?.onSummary && <Pill title="Workout summary" onPress={first.onSummary} />}
         {home ? null : first ? <Pill title={first.plan} onPress={first.onPlan} /> : <Pill title="Done" onPress={onDone} />}
-        {(!home || (gym && !gym.reps && !gym.resting)) && <Pill title="Turn camera" onPress={turn} />}
+        {!blind && (!home || (gym && !gym.reps && !gym.resting)) && <Pill title="Turn camera" onPress={turn} />}
         {onNext && <Pill title="Next set" onPress={onNext} />}
         {onCancel && <Pill title="Cancel" onPress={onCancel} />}
         {first && !home && buddy?.canTalk && <Pill title={buddy.talking ? 'Mic off' : 'Talk'} onPress={() => { if (buddy.talking) buddy.stopTalking(); else setAsking(true); }} />}

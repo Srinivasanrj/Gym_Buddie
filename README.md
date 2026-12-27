@@ -10,7 +10,7 @@ The app is being rebuilt around agents, one phase at a time.
 ## What works now (Phases 1 to 4)
 
 - **Opens with the camera:** no sign-up and no questions. It names the exercise, counts aloud to 10, says to rest, and starts the next set by itself after 1 minute. These sets are not saved. The questions come only after a tap on "Make a plan"
-- **Gym workouts stay on the camera page.** There is no form. The camera counts each set, saves it, runs the rest and starts the next set. The weight is a small control over the picture, can be said ("20 kilos"), or is read from a dumbbell. A question comes up only when something is unclear, such as a missing weight or an exercise whose counting is new.
+- **Gym workouts stay on the camera page.** There is no form. The camera counts each set, saves it, runs the rest and starts the next set. The weight is a small control over the picture, can be said ("20 kilos"), or is read from a dumbbell. A question comes up only when something is unclear, such as a missing weight or an exercise whose counting is new. Without a camera, the same page works and the user enters the reps.
 - **A friend that talks:** on the camera page the voice is on from the start, with a small button to turn it off. It jokes when nothing happens, from hand-written lines, and goes quiet after a while. Browsers keep any page silent until the first touch. After a tap on "Talk" and a yes to the AI and the microphone, it also listens and answers, in Sarvam's voice and in chat bubbles. "I feel lazy today" gets a saved answer and a button for the short workout. That workout runs on the same page, led by voice and saved with a profile; without one it is only easy movement. The microphone stays on until it ends: "pause", "continue", "skip" and "end the workout" work without AI, and sound leaves the device only while somebody talks The microphone stays on until "Mic off" or until the page is left, and a clear "yes" starts the workout that was offered. Danger words open the safety page before any AI is asked
 - The plan is for the gym. Home and office workouts show up only after "Not going to the gym" on Home, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
 - Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
@@ -88,7 +88,7 @@ Sarvam never gets video, camera pictures, body measurements or health answers. I
 but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
 
 Not used: Voice Agents (they are phone lines, set up in the Sarvam console) and Cowork (no public API found).
-Talking on the camera page, the coach's voice in other languages, reel captions and reel dubbing have only been tested with a stand-in for Sarvam, not with the real service yet.
+The coach's voice in all 10 Indian languages, reel captions, and reel dubbing into Tamil and Hindi were tested with the real Sarvam service. Dubbing into the other 8 languages has not been tried. Talking on the camera page has only been tested with a stand-in for Sarvam.
 
 ### The camera
 
