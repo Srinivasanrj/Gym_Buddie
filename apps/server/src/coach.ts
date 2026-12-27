@@ -1,6 +1,6 @@
 import { LIMITS } from '@coachmate/config';
 import { EXERCISES } from '@coachmate/exercises';
-import { goodChoice, isAiAction, isLanguage, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
+import { freshWords, goodChoice, isAiAction, isLanguage, replyProblem, urgentInText, withoutContacts, type ActionId, type SymptomId } from '@coachmate/rules';
 import { NoKeyError, type Ask, type Choice, type CoachModel, type PlanAsk, type PlanModel, type SummaryAsk, type Turn } from './model.ts';
 import type { Writer } from './ai.ts';
 import type { Extras, Sorted } from './extras.ts';
@@ -43,7 +43,9 @@ export async function answer(input: unknown, model: CoachModel, spend?: Spend, s
     if (r.urgent) return { status: 200, body: { source: 'safety_rule', symptom: null } };
     const problem = replyProblem(r.reply, ask.facts);
     if (problem) { console.warn(`Reply not used: ${problem}`); return { status: 502, body: { error: 'unusable' } }; }
-    return { status: 200, body: { source: 'ai', reply: r.reply.trim(), action: actionFor(isAiAction(r.action) ? r.action : 'none', about) } };
+    // Advice about pain may be said twice. Anything else the coach already said is left out.
+    const words = about?.need === 'pain' ? r.reply.trim() : freshWords(r.reply, ask.messages.filter((m) => m.role === 'coach').map((m) => m.text));
+    return { status: 200, body: { source: 'ai', reply: words, action: actionFor(isAiAction(r.action) ? r.action : 'none', about) } };
   } catch (e) { return failed(e); }
 }
 
