@@ -1,4 +1,5 @@
 // Fixed rules around the AI coach. They run before the language model, and again on what it writes.
+import type { Done } from './agent.ts';
 import { LIMITS } from '@coachmate/config';
 import type { CoachStyle } from './lines.ts';
 import type { DayMode } from './modes.ts';
@@ -25,22 +26,24 @@ export function urgentInText(text: string): SymptomId | null {
 export const urgentReply = (symptom: SymptomId) => { const a = onStop(symptom); return `${a.title}. ${a.message}`; };
 
 // What a button under a message does. Only the app carries these out, and only after a tap.
-export type Step = 'start_today' | 'snooze' | 'start_lazy' | 'start_busy' | 'start_tired' | 'rest' | 'undo_rest' | 'home' | 'plan' | 'progress';
-export type ActionId = 'none' | 'gym_time' | 'today' | 'lazy' | 'busy' | 'tired' | 'rested' | 'plan' | 'progress';
+export type Step = 'start_today' | 'snooze' | 'start_lazy' | 'start_busy' | 'start_tired' | 'rest' | 'undo_rest' | 'home' | 'plan' | 'progress' | 'camera' | 'health';
+export type ActionId = 'none' | 'camera' | 'health' | 'gym_time' | 'today' | 'lazy' | 'busy' | 'tired' | 'rested' | 'plan' | 'progress';
 export const ACTIONS: Record<ActionId, readonly { step: Step; label: string }[]> = {
   none: [],
+  camera: [{ step: 'camera', label: 'Open the camera' }],
+  health: [{ step: 'health', label: 'Answer the health question' }],
   gym_time: [{ step: 'start_today', label: 'Yes, start now' }, { step: 'snooze', label: `Remind me in ${LIMITS.reminders.snoozeMinutes} minutes` }],
   today: [{ step: 'home', label: 'Go to today’s workout' }],
   lazy: [{ step: 'start_lazy', label: 'Start 10 minutes at home' }],
-  busy: [{ step: 'start_busy', label: 'Start 3 minutes at my desk' }],
+  busy: [{ step: 'start_busy', label: 'Start 3 quick minutes' }],
   tired: [{ step: 'start_tired', label: 'Start a light stretch' }, { step: 'rest', label: 'Rest today' }],
   rested: [{ step: 'undo_rest', label: 'Undo' }],
-  plan: [{ step: 'plan', label: 'See my weekly routine' }],
+  plan: [{ step: 'plan', label: 'See my calendar' }],
   progress: [{ step: 'progress', label: 'See my progress' }],
 };
 // The only ones the language model may choose from.
-export const AI_ACTIONS = ['none', 'today', 'lazy', 'busy', 'tired', 'plan', 'progress'] as const satisfies readonly ActionId[];
-export type CoachReply = { reply: string; action: ActionId; urgent: boolean };
+export const AI_ACTIONS = ['none', 'today', 'lazy', 'busy', 'tired', 'plan', 'progress', 'camera', 'health'] as const satisfies readonly ActionId[];
+export type CoachReply = Done & { reply: string; action: ActionId; urgent: boolean };
 export const isAiAction = (x: unknown): x is (typeof AI_ACTIONS)[number] => (AI_ACTIONS as readonly unknown[]).includes(x);
 
 export const MOODS: { mode: DayMode; text: string }[] = [{ mode: 'lazy', text: 'I’m lazy' }, { mode: 'busy', text: 'I’m busy' }, { mode: 'tired', text: 'I’m tired' }];
@@ -69,7 +72,9 @@ export function replyProblem(text: string, facts: readonly string[]): string | n
 }
 
 export type FactInput = {
-  goal: string; experience: string; units: string; injuries: string[]; equipment: string[]; gentle: boolean;
+  purpose?: string | null; // why the user trains, in their own words
+  goal: string; experience: string; units: string; injuries: string[]; equipment: string[]; gentle: boolean; unasked?: boolean; free?: boolean; // unasked: no health answer yet. free: no training days are known
+ 
   weekday: string; today: string; week: { done: number; planned: number }; next: string | null; recent: string[]; weights: string[]; causes: string[]; notes?: string[];
 };
 // Everything the AI service is told about the user. The user can read this exact list first.
@@ -77,9 +82,10 @@ export type FactInput = {
 export function coachFacts(f: FactInput): string[] {
   return [
     `Goal: ${f.goal}. Experience: ${f.experience}. Units: ${f.units}.`,
+    f.purpose ? `Why they train, in their own words: ${f.purpose}` : null,
     `Equipment at home: ${f.equipment.join(', ') || 'none'}.`,
     f.injuries.length ? `Areas to protect: ${f.injuries.join(', ')}.` : null,
-    f.gentle ? 'Only easy mobility for now, until a doctor approves strength training.' : null,
+    f.gentle ? (f.unasked ? 'Only easy mobility for now, until the user has answered the health question in the app.' : 'Only easy mobility for now, until a doctor approves strength training.') : null,
     `Today is ${f.weekday}. ${f.today}`,
     `This week: ${f.week.done} of ${f.week.planned} workouts done.`,
     f.next ? `Next workout: ${f.next}.` : null,
@@ -95,12 +101,12 @@ export const QUESTIONS: { id: QuickQuestion; text: string }[] = [
   { id: 'today', text: 'What should I do today?' }, { id: 'week', text: 'How is my week going?' }, { id: 'weight', text: 'Why this weight?' },
 ];
 // Answered on the phone from saved data, with no AI and no internet.
-export function quickAnswer(id: QuickQuestion, f: Pick<FactInput, 'today' | 'week' | 'weights' | 'next'>, style: CoachStyle): { reply: string; action: ActionId } {
-  if (id === 'today') return { reply: f.today, action: 'today' };
+export function quickAnswer(id: QuickQuestion, f: Pick<FactInput, 'today' | 'week' | 'weights' | 'next' | 'free'>, style: CoachStyle): { reply: string; action: ActionId } {
+  if (id === 'today') return { reply: f.today, action: f.free ? 'camera' : 'today' };
   if (id === 'weight') return f.weights.length ? { reply: f.weights[0], action: 'none' } : { reply: 'Log a workout with weights first. After that I can explain each weight I suggest.', action: 'plan' };
   const { done, planned } = f.week, next = f.next ? ` Next: ${f.next}.` : '';
-  if (!done) return { reply: `No workouts yet this week, and there is no catching up to do.${next}`, action: 'plan' };
-  const praise = { friendly: 'Every one counts.', strict: 'Keep it steady.', funny: 'The sofa is getting worried.' }[style];
+  if (!done) return { reply: `No workouts yet this week, and that is okay. There is no catching up to do.${next}`, action: 'plan' };
+  const praise = { friendly: 'Love to see it.', strict: 'Keep it steady.', funny: 'Your bed is getting jealous.' }[style];
   return { reply: `${done} of ${planned} ${planned === 1 ? 'workout' : 'workouts'} done this week. ${praise}${next}`, action: 'progress' };
 }
 // When the AI, not a fixed word list, noticed that the user may be in danger.

@@ -83,7 +83,7 @@ export default function ReelScreen() {
         {busy ? <><T live bold>Making your video… {Math.round(share * 100)}%</T><Button title="Stop" onPress={() => { work.current?.abort(); setShare(null); }} /></>
           : video ? (
             <>
-              <T live bold>Your video is ready. It is also in Profile, Reels.</T>
+              <T live bold>Your video is ready. It is also in Progress, Reels.</T>
               {canShare(video, name) && <Button big kind="primary" title="Share" onPress={() => { shareVideo(video, name).catch((e) => { console.error(e); setProblem('It could not be shared. Save it instead.'); }); }} />}
               <Button big kind={canShare(video, name) ? 'plain' : 'primary'} title="Save video" onPress={() => saveVideo(video, name)} />
             </>

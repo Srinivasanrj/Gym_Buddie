@@ -23,8 +23,8 @@ export function quickWorkout(mode: DayMode, date: Day, input: PlanInput): Planne
 export function quickLine(mode: DayMode, style: CoachStyle): string {
   if (mode === 'tired') return 'Recovery is part of the plan. A light stretch for five minutes, or just rest today. Which one feels better?'; // never joked about
   return mode === 'lazy'
-    ? { friendly: 'That happens. Ten easy minutes at home is plenty today. I will talk you through it.', strict: 'Ten minutes at home. No equipment. I will lead.', funny: 'Ten minutes at home, and the sofa will still be there. I will do the talking.' }[style]
-    : { friendly: 'Then let’s keep it to three minutes at your desk. I will talk you through it.', strict: 'Three minutes at your desk. I will lead.', funny: 'Three minutes at your desk. Tell them you are in a stand-up.' }[style];
+    ? { friendly: 'Happens to everyone. Ten easy minutes at home still counts. I will talk you through it.', strict: 'Ten minutes at home. No equipment. I will lead.', funny: 'Okay, bed mode, I see you. Ten minutes at home and we call it a win.' }[style]
+    : { friendly: 'Say less. Three minutes, right where you are. I will talk you through it.', strict: 'Three minutes, right where you are. I will lead.', funny: 'Busy era, got it. Three minutes, right where you are, then back to it.' }[style];
 }
 
 // Where to move today's workout: a day in the next six with nothing planned, away from other workouts if possible.

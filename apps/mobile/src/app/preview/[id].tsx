@@ -1,12 +1,12 @@
 import { exercise } from '@coachmate/exercises';
-import { FOCUS_NAMES, trainingAllowed } from '@coachmate/rules';
+import { trainingAllowed } from '@coachmate/rules';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Steps } from '../../features/Steps';
 import { useLoad } from '../../features/useLoad';
 import { today, useUser } from '../../state';
 import { Button, Card, Screen, T } from '../../ui/components';
-import { PLACES, target } from '../../ui/format';
+import { PLACES, target, workoutName } from '../../ui/format';
 
 export default function Preview() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -31,7 +31,7 @@ export default function Preview() {
       {data && !w && <T size="title">This workout is no longer in your plan.</T>}
       {w && (
         <>
-          <Card tone="lilac" rings={{ right: 60, top: 70 }}><T size="display">{FOCUS_NAMES[w.focus]}</T><T>{PLACES[w.place]}, about {w.minutes} minutes</T></Card>
+          <Card tone="lilac" rings={{ right: 60, top: 70 }}><T size="display">{workoutName(w)}</T><T>{PLACES[w.place]}, about {w.minutes} minutes</T></Card>
           {w.exercises.map((e) => (
             <Card key={e.exerciseId}>
               <T size="heading">{exercise(e.exerciseId).name}</T>

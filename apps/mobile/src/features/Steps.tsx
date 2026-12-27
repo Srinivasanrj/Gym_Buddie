@@ -5,7 +5,7 @@ import { ScrollView, View } from 'react-native';
 import { askServer, COACH_URL } from '../ai';
 import { useUser } from '../state';
 import { Button, T } from '../ui/components';
-import { LIME } from '../ui/theme';
+import { TINT } from '../ui/theme';
 
 const ENGLISH = 'en-IN', known = new Map<string, string[]>(); // already translated since the app was opened
 
@@ -34,7 +34,7 @@ export function Steps({ exerciseId }: { exerciseId: string }) {
     <>
       {open && COACH_URL && (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 8 }}>
-          {[{ code: ENGLISH, name: 'English', english: 'English' }, ...STEP_LANGUAGES].map((l) => <Button key={l.code} small title={l.name} label={`Steps in ${l.english}${l.code === language ? ', chosen' : ''}`} color={l.code === language ? LIME : undefined} onPress={() => pick(l.code)} />)}
+          {[{ code: ENGLISH, name: 'English', english: 'English' }, ...STEP_LANGUAGES].map((l) => <Button key={l.code} small title={l.name} label={`Steps in ${l.english}${l.code === language ? ', chosen' : ''}`} color={l.code === language ? TINT : undefined} onPress={() => pick(l.code)} />)}
         </ScrollView>
       )}
       {/* The English line stays under each translated one, so a wrong word in a translation cannot mislead anyone. */}

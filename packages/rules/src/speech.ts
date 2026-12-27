@@ -30,8 +30,8 @@ export function withoutContacts(text: string, name = ''): string {
 
 // Said when the AI is slow or cannot be reached. Written by hand.
 const SAVED: Record<CoachStyle, string[]> = {
-  friendly: ['One easy set is a good start. The rest can follow.', 'Slow and steady reps count more than heavy ones.', 'A short workout still counts. Do what you can today.'],
+  friendly: ['One easy set is a good start. The rest can follow.', 'Clean, slow reps beat heavy, messy ones.', 'A short workout still counts. Do what you can today.'],
   strict: ['Start with the first set. Then do the next one.', 'Control every rep. Do not rush.', 'Keep to the plan. One set at a time.'],
-  funny: ['One set now. The emails will still be there.', 'Start small. Even the coffee machine needs a warm-up.', 'One rep at a time. That is the whole secret.'],
+  funny: ['One set now. The group chat can wait.', 'Start small. Even your phone needs a warm-up.', 'One rep at a time. That is the whole cheat code.'],
 };
 export const savedLine = (style: CoachStyle, turn: number) => SAVED[style][Math.abs(Math.trunc(turn)) % SAVED[style].length];

@@ -10,10 +10,10 @@ export function todayLine(f: TodayFacts, style: CoachStyle): string {
   const lines: Lines = f.inProgress
     ? { friendly: `Welcome back, ${f.name}. Your workout is saved. Pick up where you left off.`, strict: `${f.name}, you have a workout open. Finish it.`, funny: `${f.name}, your workout has been waiting. It did not start without you. Carry on.` }
     : f.doneToday
-      ? { friendly: `Nice work today, ${f.name}. Rest, eat well and sleep.`, strict: `Work done, ${f.name}. Now recover properly.`, funny: `Done for today, ${f.name}. The sofa is now officially training equipment.` }
+      ? { friendly: `You did that, ${f.name}. Now eat well and sleep.`, strict: `Work done, ${f.name}. Now recover properly.`, funny: `Done for today, ${f.name}. Go be horizontal, you earned it.` }
       : w
-        ? { friendly: `Hi ${f.name}. ${w.focus} today, about ${w.minutes} minutes. Ready when you are.`, strict: `${f.name}. ${w.focus}, ${w.minutes} minutes. Start now.`, funny: `Hi ${f.name}. ${w.focus} today: ${w.minutes} minutes, shorter than most meetings. Shall we?` }
-        : { friendly: `No workout planned today, ${f.name}. Enjoy the rest.`, strict: `Rest day, ${f.name}. Rest is part of the plan.`, funny: `Rest day, ${f.name}. Your only task: do not reply to email from bed.` };
+        ? { friendly: `Hi ${f.name}. ${w.focus} today, about ${w.minutes} minutes. Ready when you are.`, strict: `${f.name}. ${w.focus}, ${w.minutes} minutes. Start now.`, funny: `Hi ${f.name}. ${w.focus} today: ${w.minutes} minutes, shorter than your screen time. Shall we?` }
+        : { friendly: `No workout planned today, ${f.name}. Enjoy the rest.`, strict: `Rest day, ${f.name}. Rest is part of the plan.`, funny: `Rest day, ${f.name}. Your only task: touch grass.` };
   return lines[style];
 }
 
@@ -24,11 +24,11 @@ export function summaryLine(f: SummaryFacts, style: CoachStyle): string {
   if (f.stoppedForSafety) return 'Stopping was the right decision. Look after yourself first. Your plan can wait.';
   if (f.outcome === 'nothing') return 'No sets this time, and that is fine. Your next workout is on the plan.';
   const did = `${plural(f.sets, 'set')} across ${plural(f.exercises, 'exercise')}`;
-  if (f.outcome === 'partial') return { friendly: `You did ${did}. That still counts. Drink some water.`, strict: `${did} logged. Finish the full list next time.`, funny: `${did} done. A partial download still counts. Drink some water.` }[style];
-  return { friendly: `Every set done: ${did}. That is real effort. Rest well.`, strict: `Complete: ${did}. Good work. Recover well.`, funny: `${did}, all finished. Zero bugs reported. Go and rest.` }[style];
+  if (f.outcome === 'partial') return { friendly: `You did ${did}. That still counts. Drink some water.`, strict: `${did} logged. Finish the full list next time.`, funny: `${did} done. Still counts, still a win. Drink some water.` }[style];
+  return { friendly: `Every set done: ${did}. You really did that. Rest well.`, strict: `Complete: ${did}. Good work. Recover well.`, funny: `${did}, all finished. No notes. Go and rest.` }[style];
 }
 
 // The short line on today's workout card.
 export function startLine(style: CoachStyle): string {
-  return { friendly: 'Ready when you are.', strict: 'Start now. No waiting.', funny: 'Shorter than most meetings.' }[style];
+  return { friendly: 'Ready when you are.', strict: 'Start now. No waiting.', funny: 'Shorter than your screen time.' }[style];
 }

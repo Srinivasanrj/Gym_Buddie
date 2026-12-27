@@ -2,13 +2,17 @@
 import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
 import { LIMITS } from '@coachmate/config';
 import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
-import { addDays, withoutContacts, bestSet, bestWorkout, slotsFor, withChoices, buildWeek, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId, isLanguage, type Language } from '@coachmate/rules';
+import { addDays, withoutContacts, bestSet, bestWorkout, slotsFor, withChoices, available, buildWeek, customWorkout, optionsFor, type CustomDraft, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, fromDay, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId, isLanguage, type Language, SCREENING, type Learned, type ScreeningAnswers, isPersona, type Persona } from '@coachmate/rules';
 import { migrate, TABLES } from './schema.ts';
-import type { Answer, Answers, ChatMessage, CheckIn, DayState, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, ReelFacts, Session, SetLog, Theme, User, Workout } from './types.ts';
+import type { FormFault } from '@coachmate/pose';
+import type { LiveRow, Answer, Answers, ChatMessage, CheckIn, DayState, DoneExercise, DoneSession, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, ReelFacts, Session, SetLog, Theme, User, Workout } from './types.ts';
 
 type Row = Record<string, Param>;
 type Lift = { kg: number | null; reps: number };
 type LastTime = { weightKg: number | null; reps: number };
+
+// What the user agreed to. Change it when more is sent than the consent text said, so that everyone is asked again. 2: the name goes along too.
+const AGREED = 'sarvam:2';
 
 export async function openRepo(db: Db, uuid: () => string, now: () => number = Date.now) {
   await migrate(db);
@@ -36,18 +40,19 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
   async function getUser(): Promise<User | null> {
     const [p] = await db.all<Record<string, string & number>>('SELECT * FROM profiles WHERE deleted_at IS NULL LIMIT 1');
     if (!p) return null;
-    const [s] = await db.all<{ result: ScreeningResult }>('SELECT result FROM health_screenings WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1');
+    const [s] = await db.all<{ result: ScreeningResult; answers: string }>('SELECT result, answers FROM health_screenings WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 1');
     if (!s) return null;
     const [urgent] = await db.all<{ id: string; symptom: SymptomId }>('SELECT id, symptom FROM safety_events WHERE resolved_at IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1');
     const injuries = await db.all<{ body_area: BodyArea }>('SELECT body_area FROM injuries WHERE deleted_at IS NULL');
     const equipment = await db.all<{ type: Equipment }>('SELECT type FROM equipment WHERE deleted_at IS NULL');
     const freeDays = await db.all<FreeDay>('SELECT weekday, place, minutes FROM availability WHERE deleted_at IS NULL ORDER BY weekday');
+    const persona = await setting<string>('persona');
     return {
-      name: p.name, birthYear: p.birth_year, heightCm: p.height_cm, weightKg: p.weight_kg, units: p.units as User['units'],
+      persona: isPersona(persona) ? persona : null, purpose: await setting<string>('purpose'), name: p.name, birthYear: p.birth_year, heightCm: p.height_cm, weightKg: p.weight_kg, units: p.units as User['units'],
       goal: p.goal as User['goal'], experience: p.experience as User['experience'], coachStyle: p.coach_style as User['coachStyle'],
       workStart: p.work_start, workEnd: p.work_end, gymTime: p.gym_time ?? null, theme: p.theme as Theme,
       steps: { dumbbells: p.dumbbell_step ?? LIMITS.weightStep[p.units as User['units']].dumbbells, machine: p.machine_step ?? LIMITS.weightStep[p.units as User['units']].machine },
-      injuries: injuries.map((i) => i.body_area), equipment: equipment.map((e) => e.type), freeDays, screening: s.result, urgent: urgent ?? null,
+      injuries: injuries.map((i) => i.body_area), equipment: equipment.map((e) => e.type), freeDays, screening: s.result, screened: s.answers !== '{}', urgent: urgent ?? null,
     };
   }
 
@@ -56,9 +61,9 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     await insert('plans', { id: planId, week_start: start });
     for (const w of buildWeek(start, { ...user, training: trainingAllowed(user.screening, false) }, from)) await addWorkout(planId, w, 'plan');
   }
-  async function addWorkout(planId: string, w: PlannedWorkout, kind: Workout['kind']) {
+  async function addWorkout(planId: string, w: PlannedWorkout, kind: Workout['kind'], title: string | null = null) {
     const id = uuid();
-    await insert('planned_workouts', { id, plan_id: planId, date: w.date, place: w.place, focus: w.focus, minutes: w.minutes, status: 'planned', kind });
+    await insert('planned_workouts', { id, plan_id: planId, date: w.date, place: w.place, focus: w.focus, minutes: w.minutes, status: 'planned', kind, title });
     await addExercises(id, w);
     return id;
   }
@@ -68,7 +73,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     }
   }
   const planInput = (user: User): PlanInput => ({ ...user, training: trainingAllowed(user.screening, user.urgent !== null) });
-  const ahead = (today: Day) => workouts(`kind = 'plan' AND status = 'planned' AND date >= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = planned_workouts.id AND s.ended_at IS NULL AND s.deleted_at IS NULL)`, [today]);
+  // Not started yet. Those the AI made for the user have a title.
+  const ahead = (today: Day, made = false) => workouts(`kind = 'plan' AND title IS ${made ? 'NOT ' : ''}NULL AND status = 'planned' AND date >= ? AND NOT EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = planned_workouts.id AND s.ended_at IS NULL AND s.deleted_at IS NULL)`, [today]);
   async function removeWorkout(id: string) {
     await db.run('UPDATE planned_exercises SET deleted_at = ?, updated_at = ? WHERE planned_workout_id = ?', [now(), now(), id]);
     await db.run('UPDATE planned_workouts SET deleted_at = ?, updated_at = ? WHERE id = ?', [now(), now(), id]);
@@ -88,7 +94,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
   }
   async function post(m: Omit<ChatMessage, 'id'>): Promise<ChatMessage> {
     const id = uuid();
-    await insert('chat_messages', { id, ...m, created_at: now() });
+    await insert('chat_messages', { id, ...m, workouts: m.workouts ? JSON.stringify(m.workouts) : null, created_at: now() });
     return { id, ...m };
   }
 
@@ -127,12 +133,21 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
   // After the answers change: replace what is still ahead, and keep everything already done or started.
   async function replan(today: Day) {
     const user = (await getUser())!, t = now();
-    const kept = `SELECT date FROM planned_workouts w WHERE w.deleted_at IS NULL AND w.kind = 'plan' AND w.date >= ? AND (w.status != 'planned' OR EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = w.id AND s.ended_at IS NULL AND s.deleted_at IS NULL))`;
+    const kept = `SELECT date FROM planned_workouts w WHERE w.deleted_at IS NULL AND w.kind = 'plan' AND w.date >= ? AND (w.status != 'planned' OR w.title IS NOT NULL OR EXISTS (SELECT 1 FROM sessions s WHERE s.planned_workout_id = w.id AND s.ended_at IS NULL AND s.deleted_at IS NULL))`;
     const busy = new Set((await db.all<{ date: string }>(kept, [today])).map((r) => r.date));
     const old = (await db.all<{ id: string; date: string }>(`SELECT id, date FROM planned_workouts WHERE deleted_at IS NULL AND kind = 'plan' AND date >= ? AND status = 'planned'`, [today])).filter((w) => !busy.has(w.date));
     for (const w of old) await removeWorkout(w.id);
     const from = await modeOf(today) === 'tired' ? addDays(today, 1) : today; // a rest day stays a rest day
     await db.run('UPDATE plans SET deleted_at = ?, updated_at = ? WHERE deleted_at IS NULL AND week_start >= ?', [t, t, weekStart(today)]);
+    // A workout the AI made stays, without what the new answers rule out.
+    const input = planInput(user);
+    for (const w of await ahead(today, true)) {
+      const keep = w.exercises.filter((e) => available(exercise(e.exerciseId), w.place, input));
+      if (keep.length === w.exercises.length) continue;
+      if (!keep.length) { await removeWorkout(w.id); continue; }
+      await db.run('UPDATE planned_exercises SET deleted_at = ?, updated_at = ? WHERE planned_workout_id = ? AND deleted_at IS NULL', [now(), now(), w.id]);
+      await addExercises(w.id, { ...w, exercises: keep });
+    }
     const free = user.freeDays;
     for (const start of [weekStart(today), addDays(weekStart(today), 7)]) {
       await addPlan({ ...user, freeDays: free.filter((d) => !busy.has(addDays(start, d.weekday))) }, start, from);
@@ -140,20 +155,20 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
   }
 
   async function workouts(where: string, params: Param[]): Promise<Workout[]> {
-    const rows = await db.all<Omit<Workout, 'exercises'>>(`SELECT id, date, place, focus, minutes, status, kind, moved_from AS movedFrom FROM planned_workouts WHERE deleted_at IS NULL AND ${where} ORDER BY date, kind = 'plan'`, params);
+    const rows = await db.all<Omit<Workout, 'exercises'>>(`SELECT id, date, place, focus, minutes, status, kind, title, moved_from AS movedFrom FROM planned_workouts WHERE deleted_at IS NULL AND ${where} ORDER BY date, kind = 'plan'`, params);
     return Promise.all(rows.map(async (w) => ({
       ...w, exercises: await db.all<PlanExercise>('SELECT exercise_id AS exerciseId, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds FROM planned_exercises WHERE planned_workout_id = ? AND deleted_at IS NULL ORDER BY position', [w.id]),
     })));
   }
 
   async function getSession(id: string): Promise<Session | null> {
-    const [s] = await db.all<Omit<Session, 'items' | 'checkIn' | 'lightened'> & { lightened: number }>(`SELECT s.id, s.planned_workout_id AS workoutId, w.focus, w.kind, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, s.rest_until AS restUntil, s.rest_started AS restStarted, s.lightened, s.coach_note AS coachNote
+    const [s] = await db.all<Omit<Session, 'items' | 'checkIn' | 'lightened'> & { lightened: number }>(`SELECT s.id, s.planned_workout_id AS workoutId, w.focus, w.kind, w.title, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, s.rest_until AS restUntil, s.rest_started AS restStarted, s.lightened, s.coach_note AS coachNote
       FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id WHERE s.id = ? AND s.deleted_at IS NULL`, [id]);
     if (!s) return null;
     const items = await db.all<Omit<Item, 'logs'>>('SELECT id, exercise_id AS exerciseId, sets, rep_min AS repMin, rep_max AS repMax, rest_seconds AS restSeconds, status, target_weight_kg AS targetKg, reason FROM session_exercises WHERE session_id = ? ORDER BY position', [id]);
-    const logs = await db.all<SetLog & { item: string }>('SELECT l.session_exercise_id AS item, l.set_no AS setNo, l.weight_kg AS weightKg, l.reps, l.reps_left AS repsLeft, l.counted_by AS countedBy FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = ? ORDER BY l.set_no', [id]);
+    const logs = await db.all<Omit<SetLog, 'form'> & { item: string; form: string | null }>('SELECT l.session_exercise_id AS item, l.set_no AS setNo, l.weight_kg AS weightKg, l.reps, l.reps_left AS repsLeft, l.counted_by AS countedBy, l.form_faults AS form FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = ? ORDER BY l.set_no', [id]);
     const [checkIn] = await db.all<CheckIn>('SELECT id, session_exercise_id AS itemId, noticed, value, usual, guess, answer FROM check_ins WHERE session_id = ?', [id]);
-    return { ...s, lightened: s.lightened === 1, checkIn: checkIn ?? null, items: items.map((i) => ({ ...i, logs: logs.filter((l) => l.item === i.id).map(({ item: _item, ...l }) => l) })) };
+    return { ...s, lightened: s.lightened === 1, checkIn: checkIn ?? null, items: items.map((i) => ({ ...i, logs: logs.filter((l) => l.item === i.id).map(({ item: _item, form, ...l }) => (form ? { ...l, form: JSON.parse(form) as SetLog['form'] } : l)) })) };
   }
 
   const activeSession = async (): Promise<string | null> =>
@@ -281,7 +296,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     const show = (kg: number) => `${showWeight(kg, user.units)} ${user.units}`;
     const recent = sessions.map((s) => {
       const sets = s.items.filter((i) => i.logs.length).map((i) => { const e = exercise(i.exerciseId), top = bestSet(i.logs.map((l) => ({ kg: l.weightKg, reps: l.reps })))!; return `${e.name} ${top.kg === null ? '' : `${show(top.kg)} × `}${top.reps}${e.measure === 'seconds' ? ' seconds' : ' reps'}`; });
-      return `${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}, ${FOCUS_NAMES[s.focus]}: ${sets.join(', ') || 'no sets'}${s.kind === 'plan' ? '' : ' (guided by voice, not measured)'}.${s.lightened ? ' It was a hard day.' : ''}`;
+      return `${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}, ${s.title ?? FOCUS_NAMES[s.focus]}: ${sets.join(', ') || 'no sets'}${s.kind === 'plan' ? '' : s.kind === 'free' ? ' (counted by the camera)' : ' (guided by voice, not measured)'}.${s.lightened ? ' It was a hard day.' : ''}`;
     });
     const notes = (await Promise.all(sessions.map(async (s) => { const text = await setting<string>(`note:${s.id}`); return text ? [`${WEEKDAYS[weekday(toDay(new Date(s.startedAt)))]}: ${text}`] : []; }))).flat();
     const weights: string[] = [];
@@ -291,12 +306,12 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     }
     const causes = (await db.all<{ answer: CheckInAnswer }>(`SELECT answer FROM check_ins WHERE answer IS NOT NULL AND answer != 'fine' ORDER BY created_at DESC LIMIT 3`)).map((c) => CAUSES.find((x) => x.id === c.answer)!.label);
     const input: FactInput = {
-      goal: user.goal, experience: user.experience, units: user.units, injuries: user.injuries.map((x) => x.replace('_', ' ')), equipment: user.equipment, gentle: user.screening === 'see_doctor',
+      purpose: user.purpose && withoutContacts(user.purpose, user.name), goal: user.goal, experience: user.experience, units: user.units, injuries: user.injuries.map((x) => x.replace('_', ' ')), equipment: user.equipment, gentle: user.screening === 'see_doctor', unasked: !user.screened, free: !user.freeDays.length,
       weekday: WEEKDAYS[weekday(today)], week: { done, planned: Math.max(done, thisWeek.filter((w) => w.kind === 'plan').length) },
       today: await activeSession() ? 'A workout is open. Pick up where you left off.' : resting ? 'It is a rest day. Drink some water and get to bed early.'
         : !planned && todays.some((w) => w.status !== 'planned') ? 'Today’s training is done. Rest, eat well and sleep.'
-          : planned ? `${FOCUS_NAMES[planned.focus]} is planned, about ${planned.minutes} minutes.` : 'No workout is planned. Enjoy the rest.',
-      next: next ? `${FOCUS_NAMES[next.focus]} on ${WEEKDAYS[weekday(next.date)]}` : null, recent, weights, causes, notes,
+          : planned ? `${planned.title ?? FOCUS_NAMES[planned.focus]} is planned, about ${planned.minutes} minutes.` : user.freeDays.length ? 'No workout is planned. Enjoy the rest.' : 'Nothing is planned, so it is your call. Open the camera, start anything, and I will count.',
+      next: next ? `${next.title ?? FOCUS_NAMES[next.focus]} on ${WEEKDAYS[weekday(next.date)]}` : null, recent, weights, causes, notes,
     };
     return { input, facts: coachFacts(input) };
   }
@@ -308,6 +323,12 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     setReminders: (on: boolean) => change(() => putSetting('reminders_on', on)),
     voiceOn: async () => await setting<boolean>('voice_off') !== true,
     setVoice: (on: boolean) => change(() => putSetting('voice_off', on ? null : true)),
+
+    // The buddy's first questions. done: never asked again.
+    setPersona: (p: Persona) => change(() => putSetting('persona', p)),
+    // Whether replies in the chat are read aloud. null: the user has not chosen yet.
+    chatAloud: async () => await setting<boolean>('chat_aloud'),
+    setChatAloud: (on: boolean) => change(async () => { await putSetting('chat_aloud', on); if (on) await putSetting('voice_off', null); }),
 
     // The language of the coach's voice in a workout.
     coachLanguage: async (): Promise<Language> => { const l = await setting<string>('coach_language'); return isLanguage(l) ? l : 'en-IN'; },
@@ -387,12 +408,12 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       await putSetting('offer_after', addDays(today, LIMITS.reminders.askAgainDays));
     }),
 
-    aiAllowed: async () => (await db.all('SELECT id FROM consents WHERE revoked_at IS NULL AND deleted_at IS NULL AND provider = \'sarvam\'')).length > 0,
+    aiAllowed: async () => (await db.all('SELECT id FROM consents WHERE revoked_at IS NULL AND deleted_at IS NULL AND provider = ?', [AGREED])).length > 0,
     allowAi: (yes: boolean) => change(async () => {
       await db.run('UPDATE consents SET revoked_at = ?, updated_at = ? WHERE revoked_at IS NULL', [now(), now()]);
-      if (yes) await insert('consents', { type: 'ai', provider: 'sarvam', granted_at: now() });
+      if (yes) await insert('consents', { type: 'ai', provider: AGREED, granted_at: now() });
     }),
-    getChat: async () => (await db.all<ChatMessage>('SELECT id, role, text, source, action FROM chat_messages ORDER BY created_at DESC, rowid DESC LIMIT 60')).reverse(),
+    getChat: async (): Promise<ChatMessage[]> => (await db.all<Omit<ChatMessage, 'workouts'> & { workouts: string | null }>('SELECT id, role, text, source, action, workouts FROM chat_messages ORDER BY created_at DESC, rowid DESC LIMIT 60')).reverse().map(({ workouts: made, ...m }) => (made ? { ...m, workouts: JSON.parse(made) as string[] } : m)),
     addChat: (m: Omit<ChatMessage, 'id'>): Promise<ChatMessage> => change(() => post(m)),
     clearChat: () => change(() => db.run('DELETE FROM chat_messages')),
     // Planned workouts that have not started, with the exercises the rules would also allow in each place.
@@ -418,7 +439,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     }),
     getSummaryFacts: async (id: string): Promise<string[]> => {
       const s = (await getSession(id))!, { units } = (await getUser())!;
-      return [`Workout: ${FOCUS_NAMES[s.focus]}.${s.lightened ? ' It was a hard day, so the app made it lighter.' : ''}${s.kind === 'plan' ? '' : ' Guided by voice, not measured.'}`, ...s.items.map((i) => {
+      return [`Workout: ${s.title ?? FOCUS_NAMES[s.focus]}.${s.lightened ? ' It was a hard day, so the app made it lighter.' : ''}${s.kind === 'plan' ? '' : s.kind === 'free' ? ' Counted by the camera, without a plan.' : ' Guided by voice, not measured.'}`, ...s.items.map((i) => {
         const e = exercise(i.exerciseId), sets = i.logs.map((l) => `${l.weightKg === null ? '' : `${showWeight(l.weightKg, units)} ${units} for `}${l.reps} ${e.measure === 'seconds' ? 'seconds' : 'reps'}`);
         return `${e.name}: ${sets.join(', ') || 'not done'}.`;
       })];
@@ -477,6 +498,48 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       await replan(today);
     }),
 
+    // Everyone starts with an empty profile, and the chat fills it in. Until the health question is answered, training stays gentle.
+    startProfile: () => change(async () => {
+      if (await getUser()) return;
+      for (const table of ['profiles', 'health_screenings']) await clear(table);
+      await insert('profiles', { name: '', birth_year: 0, height_cm: 0, weight_kg: 0, units: 'kg', goal: 'health', experience: 'beginner', coach_style: 'friendly', work_start: '09:00', work_end: '18:00', gym_time: null, theme: 'light' });
+      await insert('health_screenings', { answers: '{}', result: 'see_doctor', rules_version: RULES_VERSION, created_at: now() });
+    }),
+    // Keeps what the user said about themselves in the chat, and plans again if it matters for the plan.
+    learn: (l: Learned, today: Day) => change(async () => {
+      const user = await getUser();
+      if (!user || l.minor) return;
+      const row = Object.entries({ name: l.name, goal: l.goal, experience: l.experience, gym_time: l.gymTime ?? (l.days && !user.gymTime ? '18:30' : undefined), height_cm: l.heightCm, weight_kg: l.weightKg }).filter(([, v]) => v !== undefined) as [string, Param][];
+      if (row.length) await db.run(`UPDATE profiles SET ${row.map(([k]) => `${k} = ?`).join(', ')}, updated_at = ? WHERE deleted_at IS NULL`, [...row.map(([, v]) => v), now()]);
+      for (const type of l.equipment ?? []) if (!user.equipment.includes(type)) await insert('equipment', { type });
+      for (const body_area of l.sore ?? []) if (!user.injuries.includes(body_area)) await insert('injuries', { body_area });
+      for (const area of l.healed ?? []) await db.run('UPDATE injuries SET deleted_at = ?, updated_at = ? WHERE body_area = ? AND deleted_at IS NULL', [now(), now(), area]);
+      for (const day of l.days ?? []) {
+        await db.run('UPDATE availability SET deleted_at = ?, updated_at = ? WHERE weekday = ? AND deleted_at IS NULL', [now(), now(), day]);
+        await insert('availability', { weekday: day, place: l.place ?? 'gym', minutes: l.minutes ?? (l.place === 'office' ? 10 : l.place === 'home' ? 30 : 45) });
+      }
+      // A condition always makes training gentle again, also after an earlier "none of these".
+      if (l.health && user.screening !== 'cleared') { await clear('health_screenings'); await insert('health_screenings', { answers: JSON.stringify({ condition: true }), result: 'see_doctor', rules_version: RULES_VERSION, created_at: now() }); }
+      if (l.goal || l.experience || l.equipment || l.sore || l.healed || l.days || l.health) await replan(today);
+    }),
+    // The user corrects one thing the buddy goes by. Only what is given is changed.
+    correct: (x: Partial<Pick<User, 'name' | 'purpose' | 'goal' | 'experience' | 'injuries' | 'equipment' | 'freeDays'>>, today: Day) => change(async () => {
+      const row = (['name', 'goal', 'experience'] as const).filter((k) => x[k] !== undefined);
+      if (row.length) await db.run(`UPDATE profiles SET ${row.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE deleted_at IS NULL`, [...row.map((k) => x[k]!), now()]);
+      if (x.purpose !== undefined) await putSetting('purpose', withoutContacts(x.purpose ?? '').trim().slice(0, 200) || null);
+      if (x.injuries) { await clear('injuries'); for (const body_area of x.injuries) await insert('injuries', { body_area }); }
+      if (x.equipment) { await clear('equipment'); for (const type of x.equipment) await insert('equipment', { type }); }
+      if (x.freeDays) { await clear('availability'); for (const d of x.freeDays) await insert('availability', d); }
+      if (Object.keys(x).some((k) => k !== 'name' && k !== 'purpose')) await replan(today);
+    }),
+    // The one health question, asked in the chat when it is needed. none: the user read the whole list and none of it is true.
+    answerHealth: (none: boolean, today: Day) => change(async () => {
+      const answers: ScreeningAnswers = none ? Object.fromEntries(SCREENING.map((q) => [q.id, false])) : { condition: true };
+      await clear('health_screenings');
+      await insert('health_screenings', { answers: JSON.stringify(answers), result: none ? 'ok' : 'see_doctor', rules_version: RULES_VERSION, created_at: now() });
+      await replan(today);
+    }),
+
     // The user says a doctor has approved exercise.
     doctorCleared: (today: Day) => change(async () => {
       await db.run(`UPDATE health_screenings SET result = 'cleared', updated_at = ? WHERE deleted_at IS NULL AND result = 'see_doctor'`, [now()]);
@@ -501,6 +564,32 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       if (mode === 'tired') await rest(today); else await setMode(today, mode);
       return begin(id);
     }),
+    // A set the camera saw outside any plan. Each one is saved at once, so nothing is lost when the app closes. Gives back the session it belongs to.
+    saveLiveSet: (sessionId: string | null, set: { exerciseId: string; reps: number; rest: number | null; gaps: number[]; faults: (FormFault | null)[] }, day: Day) => change(async () => {
+      const user = await getUser(), t = now();
+      if (!user || trainingAllowed(user.screening, user.urgent !== null) === 'locked') throw new Error('Training is paused until you have been medically checked.');
+      if (!Number.isInteger(set.reps) || set.reps < 1 || set.reps > 9999) throw new Error('That number does not look right.');
+      let id = sessionId;
+      if (!id) {
+        await fillPlans(day);
+        const [plan] = await db.all<{ id: string }>('SELECT id FROM plans WHERE week_start = ? AND deleted_at IS NULL', [weekStart(day)]), workout = uuid();
+        id = uuid();
+        await insert('planned_workouts', { id: workout, plan_id: plan.id, date: day, place: 'gym', focus: 'full', minutes: 0, status: 'done', kind: 'free' });
+        await insert('sessions', { id, planned_workout_id: workout, started_at: t - Math.round(set.gaps.reduce((a, b) => a + b, 0) * 1000), ended_at: t, end_reason: 'finished' });
+      }
+      const [last] = await db.all<{ id: string; exerciseId: string; sets: number; position: number }>('SELECT id, exercise_id AS exerciseId, sets, position FROM session_exercises WHERE session_id = ? ORDER BY position DESC LIMIT 1', [id]);
+      let item = last;
+      if (!item || item.exerciseId !== set.exerciseId) {
+        item = { id: uuid(), exerciseId: set.exerciseId, sets: 0, position: last ? last.position + 1 : 0 };
+        await insert('session_exercises', { id: item.id, session_id: id, exercise_id: set.exerciseId, position: item.position, sets: 1, rep_min: set.reps, rep_max: set.reps, rest_seconds: 0, status: 'pending' });
+      }
+      await db.run('UPDATE session_exercises SET sets = ?, updated_at = ? WHERE id = ?', [item.sets + 1, t, item.id]);
+      await insert('set_logs', { session_exercise_id: item.id, set_no: item.sets + 1, weight_kg: null, reps: set.reps, reps_left: null, rest_seconds: set.rest, completed_at: t, counted_by: 'camera', rep_seconds: JSON.stringify(set.gaps), form_faults: set.faults.length ? JSON.stringify(set.faults) : null });
+      await db.run('UPDATE sessions SET ended_at = ?, updated_at = ? WHERE id = ?', [t, t, id]);
+      return id;
+    }),
+    getLiveReport: async (id: string): Promise<LiveRow[]> => (await db.all<{ exerciseId: string; at: number; reps: number; rest: number | null; gaps: string | null; form: string | null }>(`SELECT e.exercise_id AS exerciseId, l.completed_at AS at, l.reps, l.rest_seconds AS rest, l.rep_seconds AS gaps, l.form_faults AS form
+      FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = ? ORDER BY l.completed_at, e.position, l.set_no`, [id])).map((r) => ({ ...r, gaps: r.gaps ? JSON.parse(r.gaps) as number[] : [], form: r.form ? JSON.parse(r.form) as LiveRow['form'] : [] })),
     // Too tired or unwell: moves what was planned today, without asking for anything.
     restToday: (today: Day) => change(() => rest(today)),
     undoRest: (today: Day) => change(async () => {
@@ -514,6 +603,42 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
 
     ensurePlans: (today: Day) => change(() => fillPlans(today)),
     getWeek: (start: Day) => workouts('date >= ? AND date <= ?', [start, addDays(start, 6)]),
+    // What the AI may use for a new workout, and the ones it made that are still ahead, so it can change them.
+    getMaking: async (today: Day) => {
+      const { facts } = await getFacts(today), made = [...await ahead(today, true), ...await ahead(today)].sort((a, b) => a.date.localeCompare(b.date));
+      const user = (await getUser())!, unknown = [user.name ? null : 'what to call them', user.purpose || user.goal !== 'health' ? null : 'why they train'].filter((x) => x !== null);
+      return { options: optionsFor(planInput(user)), facts: [user.name ? `Name: ${user.name}.` : null, unknown.length ? `You do not know yet: ${unknown.join(', ')}.` : null, ...facts, ...made.slice(0, 5).map((w) => `Workout ${w.title ? 'you made' : 'planned'}, ${w.date === today ? 'for today' : `for ${WEEKDAYS[weekday(w.date)]}`}, at ${w.place}, ${w.minutes} minutes: ${w.title ?? FOCUS_NAMES[w.focus]}: ${w.exercises.map((e) => `${e.exerciseId} ${e.sets} x ${e.repMax}, rest ${e.restSeconds}`).join('; ')}.`)].filter((x) => x !== null) };
+    },
+    // Each draft is checked against today's answers. A new workout takes the place of what was planned that day and not started. Gives back the new ones.
+    addCustom: (drafts: readonly CustomDraft[], today: Day): Promise<string[]> => change(async () => {
+      const input = planInput((await getUser())!), ids: string[] = [], days = new Set<Day>();
+      await fillPlans(today);
+      for (const draft of drafts) {
+        const w = customWorkout(draft, input, today);
+        if (!w || days.has(w.date)) continue;
+        days.add(w.date);
+        for (const old of [...await ahead(today), ...await ahead(today, true)]) if (old.date === w.date) await removeWorkout(old.id);
+        const [plan] = await db.all<{ id: string }>('SELECT id FROM plans WHERE week_start = ? AND deleted_at IS NULL', [weekStart(w.date)]);
+        ids.push(await addWorkout(plan.id, w, 'plan', w.title));
+      }
+      return ids;
+    }),
+    removeCustom: (id: string) => change(async () => { if ((await workouts(`id = ? AND title IS NOT NULL AND status = 'planned'`, [id])).length) await removeWorkout(id); }),
+    getMade: async (ids: readonly string[]) => (ids.length ? workouts(`id IN (${ids.map(() => '?').join(',')})`, [...ids]) : []),
+    // Every session with a set, or stopped for safety, from one day to another, newest first.
+    getCalendar: async (from: Day, to: Day): Promise<DoneSession[]> => {
+      const rows = await db.all<DoneExercise & Pick<DoneSession, 'id' | 'focus' | 'kind' | 'title'> & { started: number; ended: number; reason: EndReason | null; seen: number }>(`
+        SELECT s.id, w.focus, w.kind, w.title, s.started_at AS started, COALESCE(s.ended_at, MAX(l.completed_at), s.started_at) AS ended, s.end_reason AS reason, e.exercise_id AS exerciseId,
+          COUNT(l.id) AS sets, SUM(l.reps) AS amount, MAX(l.reps) AS best, MAX(l.weight_kg) AS kg, COALESCE(SUM(l.counted_by = 'camera'), 0) AS seen
+        FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id LEFT JOIN session_exercises e ON e.session_id = s.id LEFT JOIN set_logs l ON l.session_exercise_id = e.id
+        WHERE s.deleted_at IS NULL AND s.started_at >= ? AND s.started_at < ? GROUP BY s.id, e.exercise_id ORDER BY s.started_at DESC, MIN(e.position)`, [fromDay(from).getTime(), fromDay(addDays(to, 1)).getTime()]);
+      const all = new Map<string, DoneSession>();
+      for (const { id, focus, kind, title, started, ended, reason, seen, ...e } of rows) {
+        const s = all.get(id) ?? { id, focus, kind, title, day: toDay(new Date(started)), at: started, minutes: Math.max(1, Math.round((ended - started) / 60_000)), byCamera: false, stopped: SYMPTOMS.some((x) => x.id === reason), exercises: [] };
+        s.byCamera ||= seen > 0; if (e.sets) s.exercises.push(e); all.set(id, s);
+      }
+      return [...all.values()].filter((s) => s.exercises.length || s.stopped);
+    },
     getWorkout: async (id: string) => (await workouts('id = ?', [id]))[0] ?? null,
 
     // Only one workout can be open at a time, so this returns the open one if there is one.
@@ -539,7 +664,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       if (log.weightKg !== null && !(log.weightKg >= 0 && log.weightKg <= 1000)) throw new Error('That weight does not look right.');
       const t = now();
       await insert('set_logs', { session_exercise_id: item.id, set_no: log.setNo, weight_kg: log.weightKg, reps: log.reps, reps_left: log.repsLeft, rest_seconds: restSeconds, completed_at: t, counted_by: log.countedBy ?? 'user',
-        weight_by: log.seen?.weightBy ?? null, weight_confidence: log.seen?.confidence ?? null, count_sure: log.seen?.countSure == null ? null : Number(log.seen.countSure), rep_seconds: log.seen?.repSeconds.length ? JSON.stringify(log.seen.repSeconds) : null });
+        weight_by: log.seen?.weightBy ?? null, weight_confidence: log.seen?.confidence ?? null, count_sure: log.seen?.countSure == null ? null : Number(log.seen.countSure), rep_seconds: log.seen?.repSeconds.length ? JSON.stringify(log.seen.repSeconds) : null , form_faults: log.seen?.faults?.length ? JSON.stringify(log.seen.faults) : null });
       await db.run('UPDATE sessions SET rest_started = ?, rest_until = ?, updated_at = ? WHERE id = ?', [t, t + item.restSeconds * 1000, t, sessionId]);
       await emit({ type: 'set.logged', sessionId, exerciseId: item.exerciseId, setNo: log.setNo, weightKg: log.weightKg, reps: log.reps });
       const s = (await getSession(sessionId))!;
@@ -586,7 +711,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
 
     // Finished workouts, newest first.
     getHistory: async (): Promise<PastWorkout[]> => (await db.all<Omit<PastWorkout, 'day' | 'minutes'> & { endedAt: number }>(`
-      SELECT s.id, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, w.focus, w.kind,
+      SELECT s.id, s.started_at AS startedAt, s.ended_at AS endedAt, s.end_reason AS endReason, w.focus, w.kind, w.title,
         (SELECT COUNT(*) FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id WHERE e.session_id = s.id) AS sets
       FROM sessions s JOIN planned_workouts w ON w.id = s.planned_workout_id WHERE s.ended_at IS NOT NULL AND s.deleted_at IS NULL ORDER BY s.started_at DESC`))
       .filter((s) => s.sets > 0 || SYMPTOMS.some((x) => x.id === s.endReason))

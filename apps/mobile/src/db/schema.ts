@@ -98,6 +98,13 @@ export const MIGRATIONS = [`
 `, `
   -- Not used any more: notes are kept in settings. The step stays, so data saved by a test build still opens.
   ALTER TABLE sessions ADD COLUMN user_note TEXT;
+`, `
+  -- What was wrong in each rep that was judged: a list of names, or null for a good rep.
+  ALTER TABLE set_logs ADD COLUMN form_faults TEXT;
+`, `
+  -- title: only for a workout the AI made for the user. workouts: the ones a message shows, as a list of ids.
+  ALTER TABLE planned_workouts ADD COLUMN title TEXT;
+  ALTER TABLE chat_messages ADD COLUMN workouts TEXT;
 `];
 
 export async function migrate(db: Db): Promise<void> {

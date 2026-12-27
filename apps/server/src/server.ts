@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage } from 'node:http';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { isLanguage, URGENT_UNSURE, urgentInText, urgentReply, withoutContacts } from '@coachmate/rules';
+import { isLanguage, isPersona, type Persona, URGENT_UNSURE, urgentInText, urgentReply, withoutContacts } from '@coachmate/rules';
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai';
 import { WebSocketServer, type WebSocket } from 'ws';
 import type { Writer } from './ai.ts';
@@ -34,7 +34,7 @@ const readJson = async (req: IncomingMessage): Promise<unknown> => JSON.parse((a
 // Keeps nothing a person wrote or said: it is answered and forgotten. Request counts are held in memory, and amounts used are logged.
 export function coachServer({ coach, planner, voice, extras, reel, writer, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
   let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0, pages = 0, dubs = 0;
-  const lines = new Map<string, { text: string; workout: string; language?: string }>(); // waiting to be spoken, for the few moments until the app asks for the sound
+  const lines = new Map<string, { text: string; workout: string; language?: string; persona?: Persona }>(); // waiting to be spoken, for the few moments until the app asks for the sound
   const dubbed = new Map<string, Dub>(); // finished sounds, until the app has fetched them
   const roll = () => {
     if (now() - windowStart > WINDOW) { seen = new Map(); windowStart = now(); }
@@ -70,9 +70,9 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
       lines.delete(id);
       const head = () => res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cross-Origin-Resource-Policy': 'cross-origin' });
       try {
-        const ready = await voice.stored(line.text, line.language);
+        const ready = await voice.stored(line.text, line.language, line.persona);
         if (ready) { head().end(ready); return; }
-        const sound = await voice.speak(line.text, spender(line.workout), line.language);
+        const sound = await voice.speak(line.text, spender(line.workout), line.language, line.persona);
         head();
         await pipeline(Readable.fromWeb(sound as import('node:stream/web').ReadableStream), res);
       } catch (e) {
@@ -112,12 +112,12 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
     try { input = await readJson(req); } catch { return send(400, { error: 'bad_request' }); }
     const workout = workoutId(req.headers['x-workout']), spend = spender(workout);
     if (req.url === '/speak') {
-      const { text, language } = (input ?? {}) as { text?: unknown; language?: unknown };
+      const { text, language, persona } = (input ?? {}) as { text?: unknown; language?: unknown; persona?: unknown };
       if (typeof text !== 'string' || !text.trim() || text.length > SPOKEN_MAX || (language !== undefined && !isLanguage(language))) return send(400, { error: 'bad_request' });
       if (!voice) return send(503, { error: 'no_key' });
       if (lines.size >= WAITING) lines.delete(lines.keys().next().value!);
       const key = randomUUID();
-      lines.set(key, { text: text.trim(), workout, language });
+      lines.set(key, { text: text.trim(), workout, language, persona: isPersona(persona) ? persona : undefined });
       return send(200, { id: key });
     }
     if (req.url === '/steps') {
@@ -127,7 +127,7 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
       try { return send(200, { steps: await extras.steps(exercise!, language!, spend) }); } catch (e) { const { status, body } = failed(e); return send(status, body); }
     }
     if (req.url === '/dub') {
-      const { text, language } = (input ?? {}) as { text?: unknown; language?: unknown };
+      const { text, language, persona } = (input ?? {}) as { text?: unknown; language?: unknown; persona?: unknown };
       if (typeof text !== 'string' || !text.trim() || text.length > DUB_MAX || !isLanguage(language) || language === 'en-IN') return send(400, { error: 'bad_request' });
       if (!voice || !reel) return send(503, { error: 'no_key' });
       if (dubs >= SARVAM.perDay.dubs) return send(429, { error: 'busy' });
@@ -155,7 +155,7 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
     const { status, body } = await answer(input, coach ?? noCoach, spend, extras?.sort);
     if ('error' in body) return send(status, body);
     // Sent as an AI SDK chat stream, but only once the whole reply has passed the rules: unchecked words never leave the server.
-    const { text, metadata } = body.source === 'ai' ? { text: body.reply, metadata: { source: body.source, action: body.action } }
+    const { text, metadata } = body.source === 'ai' ? { text: body.reply, metadata: { source: body.source, action: body.action, memory: body.memory, sessions: body.sessions, persona: body.persona } }
       : { text: body.symptom ? urgentReply(body.symptom) : URGENT_UNSURE, metadata: { source: body.source, action: null, symptom: body.symptom } };
     await pipeUIMessageStreamToResponse({ response: res, stream: createUIMessageStream({ execute: ({ writer }) => {
       writer.write({ type: 'start', messageMetadata: metadata });

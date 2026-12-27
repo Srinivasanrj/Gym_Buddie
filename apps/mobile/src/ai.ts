@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import type { Persona } from '@coachmate/rules';
 import { readFriend } from './friend.ts';
 
 // The address of the coach server. It is not a secret: the AI key stays on the server.
@@ -40,10 +41,10 @@ export async function getDub(text: string, language: string, workout: string, st
 
 // One spoken turn with the coach. The server sends its answer as an AI SDK chat stream, here read in one go.
 export type FriendTurn = { role: 'user' | 'assistant'; text: string };
-export async function askFriend(turns: FriendTurn[], facts: string[]): Promise<ReturnType<typeof readFriend>> {
+export async function askFriend(turns: FriendTurn[], facts: string[], persona: Persona | null): Promise<ReturnType<typeof readFriend>> {
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 13_000);
   try {
-    const res = await fetch(`${COACH_URL}/chat`, { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style: 'funny', facts, messages: turns.map((t, i) => ({ id: String(i), role: t.role, parts: [{ type: 'text', text: t.text }] })) }) });
+    const res = await fetch(`${COACH_URL}/chat`, { method: 'POST', signal: stop.signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style: 'funny', persona, facts, messages: turns.map((t, i) => ({ id: String(i), role: t.role, parts: [{ type: 'text', text: t.text }] })) }) });
     if (!res.ok) throw new Error(`The coach server answered ${res.status}.`);
     return readFriend(await res.text());
   } finally { clearTimeout(timer); }

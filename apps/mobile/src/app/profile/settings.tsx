@@ -2,7 +2,7 @@ import { DISCLAIMER, LANGUAGES, type CoachStyle, type Language } from '@coachmat
 import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Platform } from 'react-native';
-import type { Theme, Units } from '../../db/types';
+import type { Units } from '../../db/types';
 import { Back } from '../../features/Back';
 import { AiConsent } from '../../features/AiConsent';
 import { CAN_TEST } from '../../features/CameraTestScreen';
@@ -17,7 +17,6 @@ import { today, useUser } from '../../state';
 import { Button, Chips, Screen, T } from '../../ui/components';
 
 const STYLES: { value: CoachStyle; label: string }[] = [{ value: 'friendly', label: 'Friendly' }, { value: 'strict', label: 'Strict' }, { value: 'funny', label: 'Funny' }];
-const THEMES: { value: Theme; label: string }[] = [{ value: 'system', label: 'Same as device' }, { value: 'light', label: 'Light' }, { value: 'dark', label: 'Dark' }];
 const LANGUAGE_CHOICES = LANGUAGES.map(([value, label]) => ({ value, label }));
 const ON_OFF = [{ value: 'on', label: 'On' }, { value: 'off', label: 'Off' }] as const;
 const UNITS: { value: Units; label: string }[] = [{ value: 'kg', label: 'kg' }, { value: 'lb', label: 'lb' }];
@@ -32,7 +31,7 @@ export default function Settings() {
   const { data } = useLoad(useCallback(async () => ({ version, remind: await repo.remindersOn(), ai: await repo.aiAllowed(), voice: await repo.voiceOn(), camera: await repo.cameraOn(), clips: await repo.clipsOn(), language: await repo.coachLanguage() }), [repo, version]));
   const [note, setNote] = useState<string | null>(null);
   const act = async (work: () => Promise<unknown>) => { setNote(null); try { await work(); } catch (e) { console.error(e); setNote('That did not work. Try again.'); } setVersion((n) => n + 1); };
-  const set = async (key: 'theme' | 'coach_style' | 'units' | 'dumbbell_step' | 'machine_step', value: string | number) => { await repo.setPreference(key, value); await reload(); };
+  const set = async (key: 'coach_style' | 'units' | 'dumbbell_step' | 'machine_step', value: string | number) => { await repo.setPreference(key, value); await reload(); };
 
   return (
     <Screen footer={<Back />} sheet={sheet === 'ai' ? <AiConsent onDone={() => { setSheet(null); setVersion((n) => n + 1); }} /> : sheet === 'delete' && (
@@ -45,9 +44,6 @@ export default function Settings() {
       </>
     )}>
       <T size="title">Settings</T>
-      <T size="heading">Your plan</T>
-      <T>Change your goal, health answers, injuries, equipment or free days.</T>
-      <Button title="Update my answers" onPress={() => router.push('/edit')} />
       <T size="heading">Coach style</T>
       <Chips label="Coach style" options={STYLES} selected={[user.coachStyle]} onPress={(v) => set('coach_style', v)} />
       <T size="heading">Reminders</T>
@@ -75,8 +71,6 @@ export default function Settings() {
       {CAN_TEST && <T size="heading">Camera test</T>}
       {CAN_TEST && <T>Only in test builds. Checks how well this device counts squats.</T>}
       {CAN_TEST && <Button title="Test the camera" onPress={() => router.push('/profile/camera-test')} />}
-      <T size="heading">Appearance</T>
-      <Chips label="Appearance" options={THEMES} selected={[user.theme]} onPress={(v) => set('theme', v)} />
       <T size="heading">Weights in</T>
       <Chips label="Units" options={UNITS} selected={[user.units]} onPress={(v) => set('units', v)} />
       <T size="heading">Smallest weight jump</T>
@@ -88,7 +82,7 @@ export default function Settings() {
       <T size="heading">Privacy and safety</T>
       <T>Your data is stored on this device. Nothing is sent anywhere{data?.ai ? ', except what the AI coach needs: what you write or say to it, facts about your training, the words it says aloud, a photo of a plan if you scan one, and the numbers in a reel if you ask for a voice or caption. That goes to Sarvam AI' : ''}, and it is never used for advertising. If you remove the app or clear your browser data, it is lost.{Platform.OS === 'ios' ? ' Your own iCloud backup may include it.' : ''}</T>
       <T bold>Your data</T>
-      <T>Download everything the app knows about you, photos included. Reels are saved one by one, in Profile, Reels. Keep the file somewhere safe: anyone who has it can read it.</T>
+      <T>Download everything the app knows about you, photos included. Reels are saved one by one, in Progress, Reels. Keep the file somewhere safe: anyone who has it can read it.</T>
       <Button title="Download my data" onPress={() => act(async () => saveText(`gym-buddie-data-${today()}.json`, await repo.exportAll()))} />
       {note && <T live bold>{note}</T>}
       <T>{DISCLAIMER}</T>

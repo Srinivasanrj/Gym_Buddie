@@ -8,7 +8,7 @@ import { today, useUser } from '../../state';
 import { PoseGuide } from '../../ui/art';
 import { Button, Card, Chips, Screen, T } from '../../ui/components';
 import { showDay } from '../../ui/format';
-import { LILAC, LIME } from '../../ui/theme';
+import { LILAC, TINT } from '../../ui/theme';
 
 const POSES: { value: Pose; label: string; how: string }[] = [
   { value: 'front', label: 'Front', how: 'Face the camera. Feet under your hips, arms a little away from your sides.' },
@@ -79,7 +79,7 @@ export default function Photos() {
                 const on = (side === 'left' ? left : right)?.id === p.id;
                 return (
                   <Pressable key={side} accessibilityRole="button" accessibilityState={{ selected: on }} accessibilityLabel={`Show ${showDay(p.date)} on the ${side}`} onPress={() => setChosen({ left: left!.id, right: right!.id, [side]: p.id })}
-                    style={{ minWidth: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? LIME : LILAC }}><T size="small" color="#161618">{side === 'left' ? 'Left' : 'Right'}</T></Pressable>
+                    style={{ minWidth: 48, height: 48, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: on ? TINT : LILAC }}><T size="small" color="#161618">{side === 'left' ? 'Left' : 'Right'}</T></Pressable>
                 );
               })}
               <Button kind="text" title="Delete" label={`Delete photo from ${showDay(p.date)}`} onPress={() => setRemoving(p)} />

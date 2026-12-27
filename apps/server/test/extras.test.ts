@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { exercise } from '@coachmate/exercises';
 import { toWav } from '../../mobile/src/platform/wav.ts';
-import { aiModel, sarvam as sarvamChat } from '../src/ai.ts';
-import { actionFor, answer } from '../src/coach.ts';
-import { replyIn } from '../src/prompt.ts';
+import { aiModel } from '../src/agent.ts';
+import { sarvam as sarvamChat } from '../src/ai.ts';
+import { actionFor, answer, tidy } from '../src/coach.ts';
+import { replyIn, rightTongue, tongueOf } from '../src/language.ts';
+import { facts } from '../src/prompt.ts';
 import { extras, fileType, wavSeconds, type Extras, type Sorted } from '../src/extras.ts';
 import { NoKeyError, type CoachModel } from '../src/model.ts';
 import { coachServer } from '../src/server.ts';
@@ -96,21 +98,58 @@ test('over the network: only known exercises, languages, sounds and files get th
 });
 test('the coach is told which language to answer in', () => {
   for (const x of ['I slept badly', 'my knee is sore', 'hi', 'Push me harder']) assert.match(replyIn(x), /^English only/, x);
-  assert.match(replyIn('aaj gym jaane ka mann nahi hai'), /^Hindi, in Devanagari/);
-  assert.match(replyIn('innaiku romba tired ah irukku'), /^Tamil/);
+  assert.match(replyIn('aaj gym jaane ka mann nahi hai'), /^Hindi mixed with English.*only English letters/);
+  assert.match(replyIn('innaiku romba tired ah irukku'), /^Tamil mixed with English.*only English letters/);
   assert.match(replyIn('आज काय करू?'), /^Marathi/);
-  assert.match(replyIn('आज क्या करूँ?'), /^Hindi/);
+  assert.match(replyIn('आज क्या करूँ?'), /^Hindi, in Devanagari/);
   assert.match(replyIn('আজ কী করব?'), /^Bengali/);
 });
-test('a broken answer is asked for once more, and only once', async () => {
+test('regional languages typed in English letters are told apart, and Hindi is never the guess', () => {
+  const of = (text: string, ...before: string[]) => { const t = tongueOf(text, before); return t.kind === 'letters' ? t.name ?? 'unsure' : t.kind; };
+  for (const [text, want] of [['kal gym jaun kya, mann nahi hai', 'Hindi'], ['naalaiku leg day pannalama?', 'Tamil'], ['ivvala workout cheyyali ani ledu', 'Telugu'], ['ivattu gym ge hogbeku, swalpa novu', 'Kannada'],
+    ['innu enikku gym pokan vayya', 'Malayalam'], ['mala aaj gym la jaycha nahi', 'Marathi'], ['ajke gym jete bhalo lagche na', 'Bengali'], ['aaje mane gym javu nathi', 'Gujarati'], ['ajj mainu gym nahi jaana', 'Punjabi'], ['aji mote gym jiba darkar', 'Odia'],
+    ['aaj gym', 'unsure'], ['gym poidam vaanga makkale', 'unsure'], ['what is on the menu today', 'english'], ['Show me my plan', 'english'], ['squats?', 'english']]) assert.equal(of(text), want, text);
+  // The newest message decides. Only a word that fits every language keeps the one before.
+  assert.equal(of('ok what about tomorrow?', 'kal gym jaun kya, mann nahi hai'), 'english');
+  assert.equal(of('ok', 'hi', 'naalaiku leg day pannalama?'), 'Tamil');
+  assert.equal(of('ok thanks'), 'english');
+  assert.equal(of('aaj gym', 'ajke gym jete bhalo lagche na'), 'Bengali');
+});
+test('a reply in the wrong language is asked for once more', async () => {
+  assert.equal(rightTongue('Kal ka plan app mein dekh lo.', tongueOf('what about tomorrow?')), false);
+  assert.equal(rightTongue('Aaj rest kar lo, kal gym jaana hai.', tongueOf('naalaiku leg day pannalama?')), false);
+  assert.equal(rightTongue('Seri, naalaiku leg day pannalam!', tongueOf('naalaiku leg day pannalama?')), true);
+  const sent: string[] = [], replies = ['Kal ka plan app mein dekh lo.', 'Tomorrow is open. Want a plan?'];
+  const model = aiModel(sarvamChat('test', (async (_url: unknown, init?: RequestInit) => { sent.push(String(init?.body)); return new Response(JSON.stringify({ id: '1', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: replies[sent.length - 1] } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }), { headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch)('x'));
+  const { reply } = await model.reply({ style: 'friendly', facts: [], messages: [{ role: 'user', text: 'kal gym jaun kya, mann nahi hai' }, { role: 'coach', text: 'Kal dekhte hain.' }, { role: 'user', text: 'ok what about tomorrow?' }] });
+  assert.equal(reply, 'Tomorrow is open. Want a plan?'); assert.equal(sent.length, 2);
+  assert.match(JSON.parse(sent[1]).messages.at(-1).content, /wrong language[^]*English only/);
+  assert.match(JSON.parse(sent[0]).messages.at(-1).content, /ok what about tomorrow\?[^]*English only/);
+});
+test('the coach is told when there is nothing to praise yet', () => {
+  const told = (...known: string[]) => facts({ style: 'funny', facts: known, messages: [{ role: 'user', text: 'hi' }] }).includes('No finished workouts are known yet.');
+  assert.equal(told('Goal: muscle.', 'This week: 0 of 3 workouts done.'), true);
+  assert.equal(told('This week: 2 of 3 workouts done.'), false);
+  assert.equal(told('This week: 0 of 3 workouts done.', 'Recent workout: Friday, Full body: Squat 10.'), false);
+});
+test('short gym requests in English are read as English', () => {
+  for (const x of ['only got 5 minutes, abs', 'quick chest pump pls', 'i can only do 12 min workout skip warmup', 'legs, 20 min']) assert.equal(tongueOf(x).kind, 'english', x);
+  assert.deepEqual(tongueOf('chest workout venum, 20 minutes'), { kind: 'letters', name: 'Tamil' });
+});
+test('a loose button name at the end of a reply is taken off, and real sentences stay', () => {
+  for (const [x, want] of [['That is solid. See their progress.', 'That is solid.'], ['Want to see the rest of the plan? progress', 'Want to see the rest of the plan?'], ['Which feels better? Choose rest.', 'Which feels better?'],
+    ['Let’s go! See you today.', 'Let’s go! See you today.'], ['Take it easy and rest.', 'Take it easy and rest.'], ['progress', 'progress']]) assert.equal(tidy(x), want);
+});
+test('a broken answer is asked for up to twice more', async () => {
   const run = async (contents: string[]) => {
     let calls = 0;
     const model = aiModel(sarvamChat('test', (async () => { const content = contents[Math.min(calls++, contents.length - 1)]; return new Response(JSON.stringify({ id: '1', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }), { headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch)('x'));
     const reply = await model.reply({ style: 'friendly', facts: [], messages: [{ role: 'user', text: 'hi' }] }).then((r) => r.reply, () => 'failed');
     return [reply, calls];
   };
-  const good = '{"urgent":false,"action":"none","reply":"Hello."}', cut = '{"urgent":false,"action":"none"   ';
+  const good = 'Hello.', cut = ' ';
   assert.deepEqual(await run([good]), ['Hello.', 1]);
   assert.deepEqual(await run([cut, good]), ['Hello.', 2]);
-  assert.deepEqual(await run([cut]), ['failed', 2]);
+  assert.deepEqual(await run([cut, cut, good]), ['Hello.', 3]);
+  assert.deepEqual(await run([cut]), ['failed', 3]);
 });

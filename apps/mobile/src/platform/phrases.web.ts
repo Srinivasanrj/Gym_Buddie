@@ -1,6 +1,6 @@
 // The coach's fixed phrases, kept as sound in this browser, so they also work with no internet.
 // Change the number after picking another voice on the server.
-const KEPT = 'coach-voice-1';
+const KEPT = 'coach-voice-2';
 const at = (text: string) => `/coach-voice/${encodeURIComponent(text)}`;
 export async function findPhrase(text: string): Promise<string | null> {
   const found = await (await caches.open(KEPT)).match(at(text));

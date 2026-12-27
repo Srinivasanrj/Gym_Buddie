@@ -1,6 +1,6 @@
 # Gym Buddie
 
-A personal gym coach for busy desk workers. It runs on Android, iOS and the web from one codebase.
+A Gen Z gym buddy that you talk to. It counts your reps, fixes your form and hypes you through the last ones. It runs on Android, iOS and the web from one codebase.
 The app name is set in `packages/config/src/app.json`.
 
 Gym Buddie does not replace a doctor, a trainer or a spotter.
@@ -9,20 +9,26 @@ The app is being rebuilt around agents, one phase at a time.
 
 ## What works now (Phases 1 to 4)
 
-- **Opens with the camera:** no sign-up and no questions. It names the exercise, counts aloud to 10, says to rest, and starts the next set by itself after 1 minute. These sets are not saved. The questions come only after a tap on "Make a plan"
+- **Opens with the chat, with no sign-up:** on a fresh chat the buddy asks your name and what brings you here, once, and you can skip both or just start talking. It remembers the answers on the device, shows them in You, and learns your name, goal, experience, equipment, injuries, training days and times from ordinary messages. This uses fixed English word rules in `packages/rules/src/learn.ts`, so it works with no AI. It says back what it understood
+- **Gentle until it knows more:** nobody is treated as healthy without an answer. Training stays at easy mobility until the one health question is answered. The buddy brings it up when there is a plan to make
+- **Camera:** one tap from the chat, and one session for the whole visit. It names the exercise, counts aloud for as long as you go, and pushes you when your reps slow down. The set ends when you stop for 7 seconds; then it times your rest and follows you to the next exercise. Each set of 3 reps or more is saved at once. Finish shows a report with sets, reps, rest, form and effort
+- **Pushing has limits:** only after the health question is answered with no, and never right after a rep that looked wrong. Effort is judged only from how much the last reps slow down (`packages/pose/src/live.ts`)
 - **Gym workouts stay on the camera page.** There is no form. The camera counts each set, saves it, runs the rest and starts the next set. The weight is a small control over the picture, can be said ("20 kilos"), or is read from a dumbbell. A question comes up only when something is unclear, such as a missing weight or an exercise whose counting is new.
 - **A friend that talks:** on the camera page the voice is on from the start, with a small button to turn it off. It jokes when nothing happens, from hand-written lines, and goes quiet after a while. Browsers keep any page silent until the first touch. After a tap on "Talk" and a yes to the AI and the microphone, it also listens and answers, in Sarvam's voice and in chat bubbles. "I feel lazy today" gets a saved answer and a button for the short workout. That workout runs on the same page, led by voice and saved with a profile; without one it is only easy movement. The microphone stays on until it ends: "pause", "continue", "skip" and "end the workout" work without AI, and sound leaves the device only while somebody talks The microphone stays on until "Mic off" or until the page is left, and a clear "yes" starts the workout that was offered. Danger words open the safety page before any AI is asked
-- The plan is for the gym. Home and office workouts show up only after "Not going to the gym" on Home, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
-- Three tabs. Home shows today's workout and one Start button. Coach is the chat. Profile holds everything else
-- Sign-up with an age check, a health check, injuries, equipment, free days and usual gym time, and a plan for two weeks
+- The plan is for the gym. Home and office workouts show up only after "Not going to the gym" in Plan, on days marked "Not at the gym", or when the coach is told about a lazy or busy day
+- **Three places and one button:** Chat (talk, and get any workout made), Progress (one calendar of what you did and what is coming, with records, reels, photos and measurements) and You (what the buddy goes by, each part changed with a tap, and settings). **Train** opens the camera from all of them. The whole app has one light look
+- **Custom workouts:** ask in the chat in your own words and language. The AI picks the exercises, sets, reps, rest and day; `packages/rules/src/custom.ts` allows only exercises that suit your injuries, equipment and health answer, and keeps the numbers and the time within limits. Weights stay with fixed rules
+- **Two buddies:** Bestie (female voice) and Bro (male voice), each with its own way of talking. It answers in the language you type, also when Hindi, Tamil or eight other Indian languages are typed in English letters
+- The old answers form is only in Settings, to correct something by hand
 - **Coach in 10 Indian languages:** in Settings, pick Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia. Sarvam Translate puts the coach's workout lines into it and Bulbul says them
 - **10 reps, then rest:** the camera stops each set at 10 reps, says "10 reps. Take rest.", saves it and starts the rest timer. Exercises done one side at a time get 10 on each side. The weight goes up when every set reaches 10; when the next weight is more than 20% heavier, only after three such workouts in a row
 - Simple logging: large plus and minus buttons, a rest timer, and "Fix last set"
 - **Safety Agent:** pain stops the exercise. Chest pain, fainting, dizziness or trouble breathing stops training and advises urgent help
-- **Routine Agent:** after 3 workouts on the same weekday it uses the middle start time instead of the answer from sign-up. Reminders are set ahead on the phone, 15 minutes after that time, at most 2 a day, and cleared when a workout starts
+- **Routine Agent:** after 3 workouts on the same weekday it uses the middle start time instead of the time you told the buddy. Reminders are set ahead on the phone, 15 minutes after that time, at most 2 a day, and cleared when a workout starts
 - **Motivation Agent:** "It's your gym time. Coming today?" opens the chat. Lazy, busy and tired each get a smaller offer, with no AI needed
 - **Coach chat:** type, speak or tap. Free conversation uses Sarvam AI through the Vercel AI SDK (`useChat` in the app, `generateText` on the server), only after the user agrees
-- **Sarvam voice:** it understands and speaks English, Hindi, Tamil and mixed speech. If it is slow or offline, the device's own voice and hand-written coach phrases take over
+- **Sarvam voice:** it understands and speaks English, Hindi, Tamil and mixed speech. If it is slow or offline, the recorded voice below and hand-written coach phrases take over
+- **Recorded voice:** the app's own English sentences, about 460, were recorded with the open model Qwen3-TTS and come with the app, so they need no key and no internet. The device's own voice is only for words nobody recorded. To add lines, see `training/voice/record.py`
 - **Steps in 10 Indian languages:** Sarvam Translate shows how to do each exercise in Hindi, Tamil, Telugu, Kannada, Malayalam, Marathi, Bengali, Gujarati, Punjabi or Odia, with the English line under it
 - **Spoken workout notes:** say how a workout felt. Sarvam Dictate writes it down without the "um"s, you check it, and the coach remembers it
 - **Bring a trainer's plan:** Sarvam Document AI reads a photo of a written plan. Its exercises go into your week only where the fixed safety rules allow them, and only after you agree
@@ -69,7 +75,7 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 | Job | Model |
 | --- | --- |
 | Coach chat | `sarvam-105b-conversations` |
-| Coach voice in other languages | `sarvam-translate:v1`, then Bulbul (`bulbul:v3`, or `bulbul:v4-flash` for Hindi and Tamil) |
+| Coach voice in other languages | `sarvam-translate:v1`, then the same speaker in `bulbul:v3` |
 | Reel caption | Token Factory (`glm5.3-flash`), checked by the rules in English, then translated by `sarvam-translate:v1` |
 | Reel voice in other languages | Content Studio dubbing, sound only, at most 10 a day |
 | Exercise suggestions and summaries | `sarvam-105b`, strict JSON, every result checked again by the rules |
@@ -78,14 +84,16 @@ Model names, voices, prices and daily limits are in `apps/server/src/config.ts`.
 | Workout notes | Sarvam Dictate, `/v2/dictate`, up to 30 seconds, with the exercise names as vocabulary |
 | Reading a written plan | Document AI Extract, `sarvam-vision-v1`, matched to the app's own exercise list |
 | Sorting chat messages | `sarvam-prism`, at the same time as the reply. If it is down, the chat works without it |
-| Text to speech | `bulbul:v4-flash`, streamed. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
+| Text to speech | `bulbul:v3`, streamed. One speaker for each buddy in every language (Bro `shubh`, Bestie `ritu`), in the chat and at the camera. The recorded voice is only used without the AI, or when Sarvam cannot be reached. Fixed phrases are bought once and kept in `apps/server/data/voice` and on the device |
 
 `npm run usage` shows tokens, audio minutes, characters and rupees for each workout. The log is `apps/server/data/usage.jsonl` and holds no words.
 
 **Before real users:** Sarvam keeps data until you set a limit. In its dashboard, open Settings, Workspace, Data policy and set the shortest time.
 
-Sarvam never gets video, camera pictures, body measurements or health answers. It gets a photo only when the user picks one of a written plan. Email addresses, phone numbers and the user's name are taken out of written messages,
-but a name said aloud cannot be taken out before Sarvam hears it. Counting, weights and safety never use it.
+**The chat is an agent.** The AI leads the conversation, also the first one, and acts only through tools (`apps/server/src/agent.ts`, Vercel AI SDK): `remember`, `make_workout`, `show_button`, `change_buddy`, `emergency` and `just_talk`. It must pick a tool before it answers, so it cannot just claim that it saved something. The phone checks each result again before it saves it. Danger signs, the health question and weights stay with fixed rules.
+
+Sarvam never gets video, camera pictures, body measurements or health answers. It gets a photo only when the user picks one of a written plan. Email addresses and phone numbers are taken out of written messages.
+The chat does send the user's first name, why they train and anything they write about their health, and the consent text says so. Counting, weights and safety never use it.
 
 Not used: Voice Agents (they are phone lines, set up in the Sarvam console) and Cowork (no public API found).
 Talking on the camera page, the coach's voice in other languages, reel captions and reel dubbing have only been tested with a stand-in for Sarvam, not with the real service yet.
@@ -146,7 +154,7 @@ these need a new development build. Each set stores who chose the weight, how su
 
 **The accuracy in a real gym is not known yet.** Weight reading has only been tested with drawn dumbbells.
 Of 52 clear drawings 45 were read fully, and none was read wrong without a question. Of 52 hard ones (small, blurred or tilted) only 13 were read fully, and 1 was read wrong
-without a question. That is for single pictures; the app needs 4 that agree. To measure it, open Profile,
+without a question. That is for single pictures; the app needs 4 that agree. To measure it, open You,
 Settings, **Test the camera**. Choose which exercise, one of six movements, or reading weights. It works live, with gym videos for exercises and with photos for weights, and compares the result with yours. It passes with 15 or more
 pictures a second, the body fully visible 90% of the time, and at most 1 rep miscounted. The test is in development
 builds, and in web builds made with `EXPO_PUBLIC_CAMERA_TEST=1`.

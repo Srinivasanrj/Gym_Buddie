@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { addDays, SCREENING, type ScreeningAnswers } from '@coachmate/rules';
+import { addDays, SCREENING, type ScreeningAnswers, toDay } from '@coachmate/rules';
 import { openRepo } from '../src/db/repo.ts';
 import { MIGRATIONS, TABLES } from '../src/db/schema.ts';
 import type { Answers, Db } from '../src/db/types.ts';
@@ -613,4 +613,96 @@ test('a warning sign is remembered before there is a profile, until the user was
   await repo.reportSafety('pain'); assert.equal(await repo.openUrgent(), null);
   await repo.reportSafety('dizziness'); assert.equal((await repo.openUrgent())!.symptom, 'dizziness');
   await repo.resolveUrgent(); assert.equal(await repo.openUrgent(), null);
+});
+
+test('a new user starts with no form, stays gentle until the health answer, and the chat fills the profile in', async () => {
+  const { repo } = await setup(':memory:', false);
+  await repo.startProfile(); await repo.startProfile(); await repo.ensurePlans(MON);
+  let u = (await repo.getUser())!;
+  assert.deepEqual([u.name, u.screened, u.screening, u.freeDays.length], ['', false, 'see_doctor', 0]);
+  assert.equal((await repo.getWeek(MON)).length, 0);
+  await repo.learn({ name: 'Sam', goal: 'muscle', days: [0, 2], sore: ['knee'] }, MON);
+  await repo.learn({ days: [0], minutes: 30 }, MON);
+  u = (await repo.getUser())!;
+  assert.deepEqual([u.name, u.goal, u.injuries, u.freeDays], ['Sam', 'muscle', ['knee'], [{ weekday: 0, place: 'gym', minutes: 30 }, { weekday: 2, place: 'gym', minutes: 45 }]]);
+  assert.ok((await repo.getWeek(MON)).every((w) => w.focus === 'mobility'));
+  await repo.answerHealth(true, MON);
+  assert.ok((await repo.getWeek(MON)).some((w) => w.focus !== 'mobility'));
+  await repo.learn({ health: true }, MON);
+  assert.ok((await repo.getWeek(MON)).every((w) => w.focus === 'mobility'));
+  await repo.learn({ minor: true, name: 'Kid' }, MON);
+  assert.equal((await repo.getUser())!.name, 'Sam');
+  await repo.startQuick('lazy', MON);
+});
+
+test('sets the camera sees without a plan are saved one by one, in one session, and change no plan or weights', async () => {
+  const { repo } = await setup(), week = await repo.getWeek(MON), set = { reps: 14, rest: null as number | null, gaps: [2, 2.1, 2, 2.2, 3, 3.2], faults: [null, 'HEELS_LIFTED' as never] };
+  const id = await repo.saveLiveSet(null, { ...set, exerciseId: 'bodyweight-squat' }, MON);
+  assert.equal(await repo.activeSession(), null, 'nothing is left open');
+  assert.equal(await repo.saveLiveSet(id, { ...set, exerciseId: 'bodyweight-squat', reps: 12, rest: 65 }, MON), id);
+  await repo.saveLiveSet(id, { ...set, exerciseId: 'pull-up', reps: 5, rest: 90, gaps: [], faults: [] }, MON);
+  const rows = await repo.getLiveReport(id), s = (await repo.getSession(id))!;
+  assert.deepEqual(rows.map((r) => [r.exerciseId, r.reps, r.rest]), [['bodyweight-squat', 14, null], ['bodyweight-squat', 12, 65], ['pull-up', 5, 90]]);
+  assert.deepEqual(rows[0].gaps, set.gaps); assert.equal(rows[0].form.length, 2);
+  assert.equal(s.kind, 'free'); assert.deepEqual(s.items.map((i) => [i.sets, i.logs.length]), [[2, 2], [1, 1]]);
+  assert.equal((await repo.getHistory())[0].sets, 3);
+  assert.deepEqual((await repo.getWeek(MON)).filter((w) => w.kind === 'plan'), week);
+  await repo.reportSafety('chest_pain' as never, null, null);
+  await assert.rejects(repo.saveLiveSet(null, { ...set, exerciseId: 'push-up' }, MON), /medically checked/);
+});
+
+test('reading the chat aloud is remembered, and turning it on turns the voice on', async () => {
+  const { repo } = await setup();
+  assert.equal(await repo.chatAloud() ?? null, null);
+  await repo.setVoice(false); await repo.setChatAloud(true);
+  assert.deepEqual([await repo.chatAloud(), await repo.voiceOn()], [true, true]);
+  await repo.setChatAloud(false);
+  assert.deepEqual([await repo.chatAloud(), await repo.voiceOn()], [false, true]);
+});
+
+test('a workout made by the AI takes the place of the plan that day, and new answers only take out what is unsafe', async () => {
+  const { repo } = await setup(), move = (id: string) => ({ id, sets: 3, amount: 12, rest: 60 });
+  const draft = { title: 'Upper Burn', inDays: 0, place: 'gym' as const, minutes: 45, exercises: [move('chest-press'), move('cable-row')] };
+  const [first] = await repo.addCustom([draft, { ...draft, title: 'Same day' }, { ...draft, title: 'Later', inDays: 1 }], MON);
+  assert.deepEqual((await repo.getWeek(MON)).filter((w) => w.date <= addDays(MON, 1)).map((w) => [w.date, w.title]), [[MON, 'Upper Burn'], [addDays(MON, 1), 'Later']]);
+  assert.match((await repo.getMaking(MON)).facts.join(), /Workout you made, for today.*Upper Burn: chest-press 3 x 12/);
+  const [better] = await repo.addCustom([{ ...draft, title: 'Harder' }], MON);
+  assert.deepEqual([(await repo.getMade([first])).length, (await repo.getMade([better]))[0].title], [0, 'Harder']);
+  await repo.saveAnswers({ ...answers, injuries: ['knee', 'shoulder'] }, MON);
+  assert.deepEqual((await repo.getMade([better]))[0].exercises.map((x) => x.exerciseId), ['cable-row']);
+  await repo.addChat({ role: 'coach', text: 'Done!', source: 'ai', action: null, workouts: [better] });
+  assert.deepEqual((await repo.getChat()).at(-1)!.workouts, [better]);
+  await repo.removeCustom(better); assert.equal((await repo.getMade([better])).length, 0);
+});
+test('the calendar shows what was done each day, also in a camera session', async () => {
+  const { repo, clock } = await setup(), day = toDay(new Date(clock.t));
+  await repo.ensurePlans(day);
+  const id = await repo.saveLiveSet(null, { exerciseId: 'bodyweight-squat', reps: 12, rest: null, gaps: [2, 2], faults: [] }, day);
+  clock.t += 60_000; await repo.saveLiveSet(id, { exerciseId: 'bodyweight-squat', reps: 9, rest: 40, gaps: [2, 2], faults: [] }, day);
+  clock.t += 60_000; await repo.saveLiveSet(id, { exerciseId: 'push-up', reps: 8, rest: 40, gaps: [2, 2], faults: [] }, day);
+  const [x, ...others] = await repo.getCalendar(day, day);
+  assert.deepEqual([others.length, x.day, x.kind, x.byCamera], [0, day, 'free', true]);
+  assert.deepEqual(x.exercises.map((e) => [e.exerciseId, e.sets, e.amount, e.best]), [['bodyweight-squat', 2, 21, 12], ['push-up', 1, 8, 8]]);
+  assert.deepEqual(await repo.getCalendar(addDays(day, 1), addDays(day, 9)), []);
+  // A workout that a warning sign ended before the first set is shown too. One left without a set is not.
+  clock.t += 60_000; const w = await repo.startQuick('lazy', day); await repo.reportSafety('chest_pain', w);
+  const [stopped] = await repo.getCalendar(day, day);
+  assert.deepEqual([stopped.id, stopped.stopped, stopped.exercises.length, x.stopped], [w, true, 0, false]);
+});
+test('one thing can be corrected without touching the rest', async () => {
+  const { repo } = await setup();
+  await repo.correct({ goal: 'strength', injuries: ['shoulder'], equipment: [] }, MON);
+  await repo.correct({ freeDays: [{ weekday: 1, place: 'gym', minutes: 45 }] }, MON);
+  const u = (await repo.getUser())!;
+  assert.deepEqual([u.name, u.goal, u.experience, u.injuries, u.equipment, u.freeDays.map((d) => d.weekday), u.screening], ["O'Neil", 'strength', 'beginner', ['shoulder'], [], [1], 'ok']);
+  assert.deepEqual((await repo.getWeek(MON)).map((w) => w.date), [addDays(MON, 1)]);
+});
+test('the name and the reason are remembered after a new chat, and only the chat gets the name', async () => {
+  const { repo } = await setup(undefined, false);
+  await repo.startProfile(); await repo.ensurePlans(MON);
+  await repo.learn({ name: 'Sam' }, MON); await repo.correct({ purpose: 'Sam wants to look good at a wedding, sam@example.com' }, MON);
+  await repo.clearChat();
+  const u = (await repo.getUser())!, { facts } = await repo.getFacts(MON);
+  assert.equal(u.name, 'Sam'); assert.equal((await repo.getMaking(MON)).facts[0], 'Name: Sam.');
+  assert.match(facts.join(), /own words: .*look good at a wedding/); assert.doesNotMatch(facts.join(), /Sam|example\.com/);
 });

@@ -1,24 +1,18 @@
-import { AnyCounter, CAMERA_PHRASES, CameraTest, EXERCISES, FrameClock, judge, KIND_NAMES, KINDS, measureVideo, proven, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
-import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
+import { CAMERA_PHRASES, CameraTest, EXERCISES, FORM_PHRASES, FrameClock, LiveSession, type LiveEvent, type LiveSet, judge, KIND_NAMES, KINDS, measureVideo, proven, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
 import { LIMITS } from '@coachmate/config';
-import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { AppState, Linking, Platform, Pressable, Share, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { askCamera, cameraAllowed, PoseView, prepareCamera, type Facing, type PoseViewProps } from '../platform/PoseView';
-import { findSoftVoice, mayTalk } from '../platform/voice';
-import { WeightCamera } from '../platform/WeightCamera';
-import type { Film } from '../platform/clips';
+import { useEffect, useRef, useState } from 'react';
+import { Linking, Platform, Share } from 'react-native';
+import { askCamera, cameraAllowed, prepareCamera, type Facing } from '../platform/PoseView';
 import { readVideo, VIDEO_FPS } from '../platform/video';
-import { exercise } from '@coachmate/exercises';
-import { ACTIONS, BUDDY, GUIDE_PHRASES, type DayMode, type HomeCommand, type SymptomId } from '@coachmate/rules';
-import { Icon } from '../ui/art';
-import { Button, Card, Chips, Row, Screen, Sheet, Stepper, T } from '../ui/components';
+import { exercise, fromCamera, type Pattern } from '@coachmate/exercises';
+import { buddyOf, GUIDE_PHRASES, type Persona, type BuddyLine, type HomeCommand, type SymptomId } from '@coachmate/rules';
+import { Button, Card, Chips, Row, Screen, Stepper, T } from '../ui/components';
 import { Back } from './Back';
-import { TalkConsent } from './TalkConsent';
 import { useBuddy } from './useBuddy';
-import { useGym } from './useGym';
+import { CUE_AFTER, useGym } from './useGym';
 import { useGuide, type Home } from './useHome';
-import { HowTo } from '../ui/HowTo';
+import { clock as clockTime } from '../ui/format';
+import { Stage, type Count, type First, type HomeControls } from './Stage';
 import { WeightTest } from './WeightTest';
 
 export const CAN_TEST = __DEV__ || process.env.EXPO_PUBLIC_CAMERA_TEST === '1';
@@ -28,8 +22,9 @@ const NAMES = (sure: boolean) => KINDS.flatMap((k) => (k === 'none' || proven(k)
 const named = (k: keyof typeof KIND_NAMES) => (proven(k) ? KIND_NAMES[k] : `${KIND_NAMES[k]} (new)`);
 // The lines that must come at once, so Sarvam's voice can get them ready. Jokes may take a moment.
 export const HOME_PHRASES: string[] = [...GUIDE_PHRASES, ...Array.from({ length: 15 }, (_, i) => String(i + 1))];
-export const GYM_PHRASES: string[] = [...new Set([...CAMERA_PHRASES, ...GUIDE_PHRASES])];
-export const FIND_PHRASES: string[] = [...Array.from({ length: LIMITS.reps.aim - 1 }, (_, i) => String(i + 1)), ...BUDDY.hello, ...BUDDY.done, ...BUDDY.next];
+export const GYM_PHRASES: string[] = [...new Set([...CAMERA_PHRASES, ...FORM_PHRASES, ...GUIDE_PHRASES])];
+const findPhrases = (persona: Persona | null): string[] => [...Array.from({ length: 20 }, (_, i) => String(i + 1)), ...(['hello', 'push', 'last', 'won', 'next'] as const).flatMap((kind) => buddyOf(kind, persona)), ...FORM_PHRASES];
+export const FIND_PHRASES = { none: findPhrases(null), bestie: findPhrases('bestie'), bro: findPhrases('bro') };
 type Result = { kind: Run['kind']; measured: Measured; engine: string };
 const phoneName = () => { if (Platform.OS === 'web') return 'web browser'; const p = Platform.constants as { Manufacturer?: string; Model?: string; Release?: string; osVersion?: string; systemName?: string }; return Platform.OS === 'android' ? `${p.Manufacturer} ${p.Model}, Android ${p.Release}` : `${p.systemName} ${p.osVersion}`; };
 
@@ -124,12 +119,12 @@ export function CameraTestScreen() {
   );
 }
 
-// Names whatever exercise it sees and counts it. The number is always on the screen. At 10 reps it says to rest, and the next set starts by itself.
+// Names whatever exercise it sees and counts it, set after set, until the user is finished.
 // first: used as the page the app opens with, where it leads on to the plan.
 // guided: a workout that runs on this same page. In a gym workout the camera counts each set. In a short one the voice sets the pace, and the camera does not count.
 type Guided = { home: Home | null; mic: boolean; change: (what: 'log' | 'skipped' | 'end') => Promise<string | null>; act: (work: () => Promise<unknown>) => Promise<string | null> };
 export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) => void; first?: First & { onUrgent: (symptom: SymptomId | null) => void }; guided?: Guided }) {
-  const [all, setAll] = useState(() => new AnyCounter()), [resting, setResting] = useState<number | null>(null), [view, setView] = useState<Count>({ big: '0', unit: 'reps', small: 'Step into view of the camera' }), last = useRef(0), told = useRef(0), moved = useRef(0);
+  const [live] = useState(() => new LiveSession()), [sets, setSets] = useState<LiveSet[]>([]), [view, setView] = useState<Count>({ big: '', unit: '', small: 'Opening my eyes…' }), last = useRef(0), at = useRef<number | null>(null), offered = useRef(false), awake = useRef(false);
   const buddy = useBuddy(first?.onUrgent ?? (() => {}), (mode) => first?.onQuick(mode)), { tell, tellOne, see, guideOn, guideOff } = buddy;
   const home = guided?.home ?? null, homeId = home?.id ?? null, homeOn = home !== null, [held, setHeld] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const closing = (line: string | null) => { if (!line) return; setHeld(false); tell(homeId ? `${line} It is saved in your history.` : line); };
@@ -155,35 +150,44 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
   const set = guide ?? (gym.active ? { ...gym.view, exerciseId: gym.exerciseId, steps: exercise(gym.exerciseId).steps, getReady: false } : null);
   const doing = set ? `${plan ? 'a gym workout' : 'a guided home workout'}. ${set.small}. ${held ? 'Paused' : `${set.unit}: ${set.big}`}` : null;
   useEffect(() => { if (doing) see('busy', doing); }, [doing, see]);
+  // Without a plan: it follows whatever the user does, for as long as they like.
+  const push = first?.mayPush ?? false;
+  useEffect(() => { live.allowPush(push); }, [live, push]);
+  const handle = (events: LiveEvent[]) => {
+    const cued = events.some((e) => e.type === 'cue');
+    for (const e of events) {
+      if (e.type === 'count') tell(String(e.n), { show: false });
+      else if (e.type === 'cue') setTimeout(() => { if (live.view.state === 'set') tell(e.text); }, CUE_AFTER);
+      else if (e.type === 'push') { if (!cued) setTimeout(() => { if (live.view.state === 'set') tellOne(PUSH[e.step]); }, CUE_AFTER); }
+      else {
+        const { set } = e, mine = live.sets.length;
+        setSets((all) => [...all, set]); offered.current = false;
+        first?.onSet(set);
+        tellOne('done', undefined, set.held ? '' : `${set.amount} reps. `);
+        // Only an idea, and only to someone who may train normally.
+        const kinds = live.sets.slice(-3).map((x) => IDEAS[exercise(fromCamera(x.kind) ?? 'plank').pattern]), idea = kinds[0];
+        if (push && first?.mayAdvise && mine % 3 === 0 && idea && kinds.every((k) => k === idea)) setTimeout(() => { if (live.view.state === 'rest' && live.sets.length === mine) tellOne(idea); }, 9000);
+      }
+    }
+  };
+  const newest = useRef(handle);
+  useEffect(() => { newest.current = handle; });
   useEffect(() => {
     if (homeOn) return;
-    const show = (): Count => {
-      const { eyes, now } = all, maybe = eyes.maybe && eyes.maybe !== 'none' ? `Maybe: ${named(eyes.maybe)}` : null;
-      const away = Date.now() - last.current > 1000 ? 'Step into view of the camera' : null;
-      if (now) return { ...(now.reps === null ? { big: String(Math.round(now.to - now.from)), unit: 'seconds' } : reps(now.reps)), small: away ?? named(now.kind) };
-      const count = eyes.maybe && eyes.maybe !== 'none' ? all.reps(eyes.maybe) : 0;
-      return { ...reps(count), small: away ?? (count ? maybe : null) ?? all.hint ?? maybe ?? (eyes.kind ? 'Start an exercise' : 'Looking for you…') };
-    };
-    if (resting !== null) {
-      see('rest', `resting after a set of ${AIM} reps`);
-      const wait = setInterval(() => {
-        const left = Math.ceil((resting - Date.now()) / 1000);
-        if (left > 0) return setView((v) => { const small = `Take rest ${clockTime(left)}`; return v.small === small ? v : { ...v, small }; });
-        setAll(new AnyCounter()); setView({ ...reps(0), small: 'Next set. Start when you are ready' }); setResting(null); told.current = 0; tellOne('next');
-      }, 200);
-      return () => clearInterval(wait);
-    }
     const timer = setInterval(() => {
-      const next = show(), n = Number(next.big), counts = next.unit !== 'seconds';
-      if (counts && n >= AIM) { setResting(Date.now() + LIMITS.cameraRest * 1000); setView({ ...reps(AIM), small: `Take rest ${clockTime(LIMITS.cameraRest)}` }); tellOne('done'); return; }
-      if (counts && n > told.current) { told.current = n; moved.current = Date.now(); tell(next.big, { show: false }); }
-      const gone = Date.now() - last.current > 1000, busy = !gone && (Date.now() - moved.current < MOVING || (!counts && n > 0));
-      see(busy ? 'busy' : gone ? 'away' : told.current ? 'paused' : 'idle', gone ? 'nobody is in view' : told.current || n ? `${next.small}, ${next.big} ${next.unit} so far` : 'no exercise started yet');
-      setView((v) => (v.big === next.big && v.unit === next.unit && v.small === next.small ? v : next));
+      const quiet = Date.now() - last.current, gone = quiet > 1000;
+      if (gone && at.current !== null) newest.current(live.tick(at.current + quiet / 1000));
+      const v = live.view, name = v.kind && (v.sure ? KIND_NAMES[v.kind] : `Maybe: ${KIND_NAMES[v.kind]}`), before = live.sets.at(-1);
+      const next: Count = v.state === 'set' ? { big: String(v.amount), unit: v.held ? 'seconds' : v.amount === 1 ? 'rep' : 'reps', small: gone ? 'Step into view' : name ?? 'Counting' }
+        : v.state === 'rest' ? { big: clockTime(Math.floor(v.rest)), unit: 'Rest', small: `${KIND_NAMES[before!.kind]}, ${before!.amount} ${before!.held ? 'seconds' : 'reps'}` }
+          : { big: '', unit: '', small: !awake.current ? 'Opening my eyes…' : gone ? 'Step into view' : v.hint ?? name ?? 'Start any exercise' };
+      if (v.state === 'rest' && v.rest >= LIMITS.cameraRest && !offered.current) { offered.current = true; tellOne('next'); }
+      see(v.state === 'set' ? 'busy' : v.state === 'rest' ? 'rest' : gone ? 'away' : 'idle', v.state === 'set' ? `${next.small}, ${next.big} ${next.unit} so far` : v.state === 'rest' ? `resting after ${next.small}` : gone ? 'nobody is in view' : 'no exercise started yet');
+      setView((w) => (w.big === next.big && w.unit === next.unit && w.small === next.small ? w : next));
     }, 100);
     return () => clearInterval(timer);
-  }, [all, resting, homeOn, tell, tellOne, see]);
-  const again = () => { told.current = 0; setAll(new AnyCounter()); setView({ ...reps(0), small: 'Start when you are ready' }); setResting(null); tellOne('next'); };
+  }, [live, homeOn, see, tellOne]);
+  const finishAll = () => { handle(live.finish()); if (live.sets.length) first?.onFinish(); else first?.onLeave(); };
   const shown = set ? { big: set.big, unit: held ? 'Paused' : set.unit, small: failed ?? set.small } : view;
   // A timed exercise that is ended early counts for the seconds that were done.
   const finish = () => { if (!guide) return gym.done(); const all = gym.timed!.items.find((i) => i.exerciseId === guide.exerciseId)!.repMin; gym.saveTimed(guide.unit === 'seconds left' ? all - Number(guide.big) : guide.big === 'Done' ? all : 0); };
@@ -199,11 +203,14 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
       <T>The sets you did are saved.</T>
       <Button big kind="primary" title="Keep going" onPress={() => setLeaving(false)} />
       <Button title="End workout" onPress={() => { setLeaving(false); void change('end'); }} />
-      <Button title="Leave, and carry on later" onPress={() => first?.onPlan()} />
+      <Button title="Leave, and carry on later" onPress={() => first?.onLeave()} />
     </>
   ) : gym.sheet;
-  return <Stage {...shown} first={first} buddy={buddy} home={controls} sheet={sheet} onNext={resting !== null ? again : undefined} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()}
-    onFrame={(landmarks, aspect, t, ms, people) => { last.current = Date.now(); if (plan) gym.frame(landmarks, aspect, t, ms, people); else if (resting === null && !homeOn) all.frame(landmarks, aspect, t); }} />;
+  return <Stage {...shown} first={first} buddy={buddy} home={controls} sheet={sheet} sets={home ? [] : sets} onFinish={home ? undefined : finishAll} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onEngine={() => { awake.current = true; }}
+    onFrame={(landmarks, aspect, t, ms, people) => {
+      last.current = Date.now(); at.current = t;
+      if (plan) gym.frame(landmarks, aspect, t, ms, people); else if (!homeOn) handle(live.frame(landmarks, aspect, t, (people ?? 1) <= 1));
+    }} />;
 }
 
 function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null, why?: string) => void }) {
@@ -227,125 +234,6 @@ function Live({ id, onClose }: { id: ExerciseId; onClose: (result: Result | null
     onFacing={(f) => { facing.current = f; }} onEngine={(e) => { engine.current.push(e); }} onFrame={(landmarks, aspect, t, ms) => { clock.seen(t); test.frame(landmarks, aspect, t, ms); setView((v) => (v.reps === test.reps ? v : { reps: test.reps, message: test.message })); }} />;
 }
 
-type Count = { big: string; unit: string; small: string };
-const AIM = LIMITS.reps.aim, MOVING = 7000; // milliseconds after a rep in which the set is still going
-type Buddy = ReturnType<typeof useBuddy>;
-type First = { plan: string; onPlan: () => void; onHurt: () => void; onAgreed: () => void; onQuick: (mode: DayMode) => void; start?: { title: string; onPress: () => void } | null; onSummary?: (() => void) | null };
+const PUSH = ['push', 'last', 'won'] as const;
+const IDEAS: Partial<Record<Pattern, BuddyLine>> = { legs: 'afterLegs', hinge: 'afterLegs', push: 'afterPush', pull: 'afterPull' };
 const reps = (n: number) => ({ big: String(n), unit: n === 1 ? 'rep' : 'reps' });
-const clockTime = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
-type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & Count & { onDone: () => void; onCancel?: () => void; onNext?: () => void; onFacing?: (f: Facing) => void; buddy?: Buddy; first?: First; home?: HomeControls; sheet?: ReactNode };
-type HomeControls = { exerciseId: string; held: boolean; steps: readonly string[]; getReady: boolean; tip: string | null; note: string | null; mayHear: boolean; onHold: () => void; onSkip: () => void; onEnd: () => void; onHear: (yes: boolean) => void; onHow: () => void; gym: GymControls | null };
-type GymControls = { resting: boolean; reps: number; timed: boolean; onDone: (() => void) | null; onRest: () => void; onFix: () => void; weight: { text: string; less: () => void; more: () => void; read: (() => void) | null } | null; film: Film | null; filming: boolean; askFilm: (() => void) | null; scan: { onRead: Parameters<typeof WeightCamera>[0]['onRead']; onStop: () => void } | null };
-function Stage({ first, buddy, home, sheet, big, unit, small, onDone, onCancel, onNext, onFacing, ...camera }: StageProps) {
-  const inset = useSafeAreaInsets();
-  const [facing, setFacing] = useState<Facing>('front');
-  const [front, setFront] = useState(AppState.currentState === 'active'); // the camera never runs behind another app
-  useEffect(() => {
-    activateKeepAwakeAsync('camera-test').catch(() => {});
-    const sub = AppState.addEventListener('change', (s) => setFront(s === 'active'));
-    return () => { sub.remove(); deactivateKeepAwake('camera-test').catch(() => {}); };
-  }, []);
-  // The voice is on from the start. Only a browser keeps it waiting, until the page has been touched once.
-  const [silent, setSilent] = useState(() => !mayTalk()), hello = buddy?.hello, greets = useRef(!home); // no greeting in the middle of a workout
-  useEffect(findSoftVoice, []);
-  useEffect(() => {
-    if (!hello) return;
-    if (!silent) { if (!greets.current) return; const soon = setTimeout(hello, 400); return () => clearTimeout(soon); } // by then it is known whose voice it is
-    const heard = () => setSilent(false);
-    window.addEventListener('pointerup', heard); window.addEventListener('keyup', heard);
-    return () => { window.removeEventListener('pointerup', heard); window.removeEventListener('keyup', heard); };
-  }, [silent, hello]);
-  const [asking, setAsking] = useState(false), working = !!home, gym = home?.gym ?? null;
-  const agreed = useCallback((yes: boolean) => { setAsking(false); if (!yes) return; first?.onAgreed(); if (working) buddy?.hear(true, null); else void buddy?.talk(); }, [buddy?.talk, buddy?.hear, working]); // eslint-disable-line react-hooks/exhaustive-deps -- the functions in buddy never change
-  const said = buddy?.said, mine = !buddy ? null : buddy.words || buddy.thinking || said?.asked, theirs = buddy?.thinking || buddy?.words ? null : said;
-  const turn = () => { const next = facing === 'front' ? 'back' : 'front'; setFacing(next); onFacing?.(next); };
-  return (
-    <View style={{ flex: 1, backgroundColor: '#000000' }}>
-      {gym?.scan ? <WeightCamera active={front && !sheet} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : <PoseView active={front} facing={facing} film={gym?.film} {...camera} />}
-      <View style={{ position: 'absolute', top: inset.top + 16, left: 16, right: 16, alignItems: 'center', gap: 10 }}>
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 8, borderRadius: 20 }}>
-          <View style={{ width: 10, height: 10, borderRadius: 5, backgroundColor: front ? '#FF453A' : '#8E8E93' }} />
-          <T color="#FFFFFF">{!front ? 'Camera off' : gym?.filming ? 'Recording. Stays on this device' : 'Camera on. Not recording'}</T>
-        </View>
-        <View style={{ backgroundColor: '#000B', paddingHorizontal: 28, paddingVertical: 8, borderRadius: 28, alignItems: 'center' }}>
-          <T size="huge" color="#DDF35B" style={{ fontSize: !home || big.length < 2 ? 112 : big.length < 3 ? 92 : 68, lineHeight: 124 }}>{big}</T>
-          <T size="heading" color="#DDF35B">{unit}</T>
-          <T color="#FFFFFF" live style={{ textAlign: 'center' }}>{small}</T>
-          {home?.note && <T bold color="#FFFFFF" live style={{ textAlign: 'center' }}>{home.note}</T>}
-        </View>
-        {gym?.weight && (
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000B', padding: 4, borderRadius: 26 }}>
-            <Round sign="−" label="Less weight" onPress={gym.weight.less} />
-            <T bold color="#FFFFFF" style={{ minWidth: 72, textAlign: 'center' }}>{gym.weight.text}</T>
-            <Round sign="+" label="More weight" onPress={gym.weight.more} />
-            {gym.weight.read && <Pressable accessibilityRole="button" onPress={gym.weight.read} style={{ height: 44, justifyContent: 'center', paddingHorizontal: 12 }}><T size="small" color="#DDF35B">Read it</T></Pressable>}
-          </View>
-        )}
-      </View>
-      <View style={{ position: 'absolute', bottom: inset.bottom + 20, left: 16, right: 16, gap: 12 }}>
-      {silent && buddy?.on && <View style={{ backgroundColor: '#DDF35B', paddingHorizontal: 18, paddingVertical: 10, borderRadius: 24, alignSelf: 'center' }}><T bold color="#1C1C1E" style={{ textAlign: 'center' }}>Tap anywhere once, so your browser lets me talk</T></View>}
-      {buddy?.hears && <View style={{ alignSelf: 'center', backgroundColor: '#B3A1FF', paddingHorizontal: 14, paddingVertical: 6, borderRadius: 16 }}><T size="small" color="#1C1C1E">{buddy.waiting ? 'Listening to you…' : 'Mic on. Talk to me any time'}</T></View>}
-      {!silent && (mine || theirs) && (
-        <View style={{ gap: 8, width: '100%', maxWidth: 520, alignSelf: 'center' }}>
-          {mine && <View style={{ alignSelf: 'flex-end', maxWidth: '86%', backgroundColor: '#DDF35B', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 22 }}><T color="#1C1C1E">{mine}</T></View>}
-          {theirs && (
-            <View style={{ alignSelf: 'flex-start', maxWidth: '86%', backgroundColor: '#2A2A2E', paddingHorizontal: 16, paddingVertical: 12, borderRadius: 22, gap: 4 }}>
-              <T color="#FFFFFF" live>{theirs.text}</T>
-              {theirs.by === 'ai' && <T size="small" color="#C9C9CF">AI reply</T>}
-            </View>
-          )}
-          {theirs?.offer && first && <View style={{ alignSelf: 'flex-start' }}><Button kind="primary" title={ACTIONS[theirs.offer][0].label} onPress={() => { greets.current = false; first.onQuick(theirs.offer!); }} /></View>}
-          {buddy?.thinking && <View style={{ alignSelf: 'flex-start', backgroundColor: '#000B', paddingHorizontal: 12, paddingVertical: 6, borderRadius: 16 }}><T size="small" color="#FFFFFF" live>Thinking…</T></View>}
-        </View>
-      )}
-      {home && home.getReady && !said?.asked && (
-        <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, gap: 4 }}>
-          {home.steps.map((step, i) => <T key={step} color="#FFFFFF">{i + 1}. {step}</T>)}
-          <T size="small" color="#C9C9CF">I set the pace. The camera does not check this {gym ? 'exercise' : 'workout'}. Go slower if you need to.</T>
-        </View>
-      )}
-      {home?.tip && !said?.asked && <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20 }}><T size="small" color="#FFFFFF" style={{ textAlign: 'center' }}>{home.tip}</T></View>}
-      {first && !home && big === '0' && !said?.asked && (
-        <View style={{ backgroundColor: '#000B', paddingHorizontal: 16, paddingVertical: 10, borderRadius: 20, gap: 4 }}>
-          <T size="small" color="#FFFFFF" style={{ textAlign: 'center' }}>For adults. Stop if you feel pain or unwell. No picture leaves this device. Make sure nobody else is in view.</T>
-        </View>
-      )}
-      <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: first ? 'center' : 'space-between' }}>
-        {gym?.scan ? <Pill title="I’ll set it myself" onPress={gym.scan.onStop} /> : gym?.resting ? <><Pill title="Next set" onPress={gym.onRest} /><Pill title="Fix last set" onPress={gym.onFix} /></> : gym?.onDone && <Pill title={gym.reps || gym.timed ? 'Set done' : 'Count myself'} onPress={gym.onDone} />}
-        {home && <>{(!gym || home.held || gym.timed) && <Pill title={home.held ? 'Carry on' : 'Pause'} onPress={home.onHold} />}<Pill title="Skip" onPress={home.onSkip} /><Pill title="End workout" onPress={home.onEnd} /></>}
-        {gym?.askFilm && <Pill title="Film it" onPress={gym.askFilm} />}
-        {home && buddy?.canTalk && <Pill title={buddy.hears ? 'Mic off' : 'Mic on'} onPress={() => { if (buddy.hears || home.mayHear) home.onHear(!buddy.hears); else setAsking(true); }} />}
-        {!home && first?.start && <Pill title={first.start.title} onPress={first.start.onPress} />}
-        {!home && first?.onSummary && <Pill title="Workout summary" onPress={first.onSummary} />}
-        {home ? null : first ? <Pill title={first.plan} onPress={first.onPlan} /> : <Pill title="Done" onPress={onDone} />}
-        {(!home || (gym && !gym.reps && !gym.resting)) && <Pill title="Turn camera" onPress={turn} />}
-        {onNext && <Pill title="Next set" onPress={onNext} />}
-        {onCancel && <Pill title="Cancel" onPress={onCancel} />}
-        {first && !home && buddy?.canTalk && <Pill title={buddy.talking ? 'Mic off' : 'Talk'} onPress={() => { if (buddy.talking) buddy.stopTalking(); else setAsking(true); }} />}
-        {first && <Pill title="Something hurts" onPress={first.onHurt} />}
-      </View>
-      </View>
-      {buddy && (
-        <Pressable accessibilityRole="switch" accessibilityLabel="Voice" accessibilityState={{ checked: buddy.on }} onPress={() => buddy.turn(!buddy.on)}
-          style={({ pressed }) => ({ position: 'absolute', top: inset.top + 12, right: 12, width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: buddy.on ? '#FFFFFF' : '#000B', opacity: pressed ? 0.7 : 1 })}>
-          <Icon name={buddy.on ? 'soundOn' : 'soundOff'} color={buddy.on ? '#1C1C1E' : '#FFFFFF'} />
-        </Pressable>
-      )}
-      {home && <View style={{ position: 'absolute', top: inset.top + 68, right: 12 }}><Pressable accessibilityRole="button" accessibilityLabel="How to do it" onPress={home.onHow}><HowTo key={home.exerciseId} exerciseId={home.exerciseId} size={84} /></Pressable></View>}
-      {sheet && <Sheet>{sheet}</Sheet>}
-      {asking && <TalkConsent onDone={agreed} />}
-    </View>
-  );
-}
-
-function Round({ sign, label, onPress }: { sign: string; label: string; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={label} onPress={onPress} style={({ pressed }) => ({ width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center', backgroundColor: '#FFFFFF', opacity: pressed ? 0.7 : 1 })}><T size="heading" color="#1C1C1E">{sign}</T></Pressable>;
-}
-
-function Pill({ title, onPress }: { title: string; onPress: () => void }) {
-  return (
-    <Pressable accessibilityRole="button" onPress={onPress} style={({ pressed }) => ({ minHeight: 44, paddingHorizontal: 16, borderRadius: 22, justifyContent: 'center', backgroundColor: '#FFFFFF', opacity: pressed ? 0.7 : 1 })}>
-      <T bold color="#1C1C1E">{title}</T>
-    </Pressable>
-  );
-}

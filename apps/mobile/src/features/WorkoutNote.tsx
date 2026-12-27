@@ -64,7 +64,7 @@ export function WorkoutNote({ sessionId, onSheet }: { sessionId: string; onSheet
           <>
           <T bold>Check your note</T>
           <TextInput accessibilityLabel="Check your note" value={draft} onChangeText={setDraft} maxLength={NOTE_MAX} multiline placeholder="How did it feel?" placeholderTextColor={c.dim}
-            style={{ minHeight: 120, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, lineHeight: 22, fontFamily: FONT.regular, color: c.text, backgroundColor: c.chip, textAlignVertical: 'top' }} />
+            style={{ minHeight: 120, borderRadius: 18, paddingHorizontal: 16, paddingVertical: 14, fontSize: 16, lineHeight: 22, ...FONT.regular, color: c.text, backgroundColor: c.chip, textAlignVertical: 'top' }} />
           </>
         )}
       {state !== 'ready' && <T live>{state === 'recording' ? `Listening. I stop by myself after ${LONGEST} seconds.` : 'Writing your note…'}</T>}

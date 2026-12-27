@@ -1,17 +1,16 @@
 import { createOpenAICompatible } from '@ai-sdk/openai-compatible';
-import { AI_ACTIONS } from '@coachmate/rules';
 import { APICallError, generateText, NoObjectGeneratedError, Output, type LanguageModel, type LanguageModelUsage } from 'ai';
 import { z } from 'zod';
 import { SARVAM } from './config.ts';
-import { NoKeyError, type Ask, type CoachModel, type PlanModel } from './model.ts';
-import { CAPTION_RULES, facts, list, PLAN_RULES, RULES, STYLES, SUMMARY_RULES } from './prompt.ts';
+import { NoKeyError, type PlanModel } from './model.ts';
+import { CAPTION_RULES, list, PLAN_RULES, STYLES, SUMMARY_RULES } from './prompt.ts';
 import type { Spend } from './usage.ts';
 
 // Sarvam speaks the same language as OpenAI's chat service, so the Vercel AI SDK's general provider works with it.
 export const sarvam = (key: string, fetcher?: typeof fetch) => createOpenAICompatible({ name: 'sarvam', baseURL: `${SARVAM.api}/v2`, headers: { 'api-subscription-key': key }, supportsStructuredOutputs: true, fetch: fetcher });
 
 type Job<S extends z.ZodType> = { model: LanguageModel; name: string; schema: S; instructions: string; messages: { role: 'user' | 'assistant'; content: string }[]; maxOutputTokens: number; timeout: number; think?: 'low'; temperature?: number; spend?: Spend };
-async function ask<S extends z.ZodType>({ model, name, schema, instructions, messages, maxOutputTokens, timeout, think, temperature, spend }: Job<S>): Promise<z.infer<S>> {
+export async function ask<S extends z.ZodType>({ model, name, schema, instructions, messages, maxOutputTokens, timeout, think, temperature, spend }: Job<S>): Promise<z.infer<S>> {
   const count = (u: LanguageModelUsage | undefined) => { if (u) spend?.({ model: typeof model === 'string' ? model : model.modelId, input: u.inputTokens ?? 0, cached: u.inputTokenDetails?.cacheReadTokens ?? 0, output: u.outputTokens ?? 0 }); };
   try {
     const result = await generateText({
@@ -28,20 +27,13 @@ async function ask<S extends z.ZodType>({ model, name, schema, instructions, mes
   }
 }
 
-// The reply comes last on purpose: with it first, the model often filled the rest of its answer with blank space until it was cut off.
-const Reply = z.object({ urgent: z.boolean(), action: z.enum(AI_ACTIONS), reply: z.string() });
-class CutOff extends Error {}
+export class CutOff extends Error {}
 const broken = (e: unknown) => e instanceof CutOff || NoObjectGeneratedError.isInstance(e);
-// A broken answer is quick and rare, so it is asked for once more, a little differently: the same question can break in the same way.
-const twice = <T>(go: (temperature?: number) => Promise<T>): Promise<T> => go().catch((e) => { if (broken(e)) return go(0.9); throw e; });
-export function aiModel(model: LanguageModel): CoachModel {
-  const once = (a: Ask, spend?: Spend, temperature?: number) => ask({
-      model, temperature, name: 'coach_reply', schema: Reply, spend, maxOutputTokens: 600, timeout: SARVAM.timeouts.chat, instructions: `${RULES}\n\n${facts(a)}`,
-      messages: a.messages.map((m) => ({ role: m.role === 'user' ? 'user' as const : 'assistant' as const, content: m.text })),
-  });
-  return { reply: (a, spend) => twice((temperature) => once(a, spend, temperature)) };
-}
-
+// A broken answer is quick and rare, so it is asked for up to twice more, a little differently: the same question can break in the same way.
+export const again = async <T>(go: (temperature?: number) => Promise<T>): Promise<T> => {
+  for (const temperature of [undefined, 0.9]) try { return await go(temperature); } catch (e) { if (!broken(e)) throw e; }
+  return go(0.6);
+};
 export function planModel(model: LanguageModel): PlanModel {
   return {
     async plan({ facts: known, workouts }, spend) {
@@ -65,7 +57,7 @@ export function planModel(model: LanguageModel): PlanModel {
 
 export type Writer = (facts: string[], spend?: Spend) => Promise<string>;
 // The words under a reel, by an open model from Token Factory.
-export const captionModel = (model: LanguageModel): Writer => async (known, spend) => (await twice((temperature) => ask({
+export const captionModel = (model: LanguageModel): Writer => async (known, spend) => (await again((temperature) => ask({
   model, temperature, name: 'reel_caption', schema: z.object({ caption: z.string() }), spend, maxOutputTokens: 1500, timeout: SARVAM.timeouts.plan, think: 'low',
   instructions: CAPTION_RULES, messages: [{ role: 'user' as const, content: list('facts', known) }],
 }))).caption.trim();

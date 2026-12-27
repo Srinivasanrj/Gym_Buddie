@@ -90,7 +90,23 @@ export const EXERCISES: Exercise[] = [
     steps: ['Hold a desk or wall and step one foot back.', 'Tuck your hips under until you feel a gentle stretch.', 'Hold, breathe and swap sides halfway.'] },
 ];
 
-const BY_ID = new Map(EXERCISES.map((e) => [e.id, e]));
+// Known to the camera only. They are never put in a plan.
+const seen = (id: string, name: string, pattern: Pattern, muscles: string): Exercise => ({ id, name, places: [], needs: [], pattern, muscles, avoidFor: [], measure: 'reps', usesWeight: false, steps: [] });
+export const SEEN: Exercise[] = [
+  seen('sit-up', 'Sit-up', 'core', 'Core'), seen('triceps-extension', 'Triceps extension', 'push', 'Triceps'), seen('side-raise', 'Side raise', 'push', 'Shoulders'), seen('jumping-jack', 'Jumping jack', 'warmup', 'Whole body'),
+  seen('leg-extension', 'Leg extension', 'legs', 'Thighs'), seen('pull-up', 'Pull-up', 'pull', 'Upper back, biceps'), seen('dip', 'Dip', 'push', 'Chest, triceps'), seen('triceps-pushdown', 'Triceps pushdown', 'push', 'Triceps'),
+  seen('rear-fly', 'Rear fly', 'pull', 'Rear shoulders'), seen('front-raise', 'Front raise', 'push', 'Shoulders'), seen('chest-fly', 'Chest fly', 'push', 'Chest'), seen('russian-twist', 'Russian twist', 'core', 'Core'), seen('mountain-climber', 'Mountain climber', 'core', 'Core, whole body'),
+];
+// The camera cannot see the weight or the exact variant, so the plainest name is used.
+const FROM_CAMERA: Record<string, string> = {
+  squat: 'bodyweight-squat', pushup: 'push-up', press: 'dumbbell-shoulder-press', lunge: 'reverse-lunge', row: 'dumbbell-row', curl: 'bicep-curl', situp: 'sit-up', triceps: 'triceps-extension', raise: 'side-raise', jack: 'jumping-jack',
+  legPress: 'leg-press', legCurl: 'leg-curl', legExtension: 'leg-extension', chestPress: 'chest-press', pulldown: 'lat-pulldown', cableRow: 'cable-row', deadlift: 'romanian-deadlift', bench: 'dumbbell-bench-press', bridge: 'glute-bridge', plank: 'plank',
+  calf: 'calf-raise', pullup: 'pull-up', dip: 'dip', pushdown: 'triceps-pushdown', rearFly: 'rear-fly', frontRaise: 'front-raise', fly: 'chest-fly', twist: 'russian-twist', climber: 'mountain-climber',
+  deadBug: 'dead-bug', snowAngel: 'reverse-snow-angel', kneeLift: 'seated-knee-lift', pullApart: 'band-pull-apart', deskPushup: 'desk-push-up',
+};
+export const fromCamera = (kind: string): string | null => FROM_CAMERA[kind] ?? null;
+
+const BY_ID = new Map([...EXERCISES, ...SEEN].map((e) => [e.id, e]));
 export function exercise(id: string): Exercise {
   const found = BY_ID.get(id);
   if (!found) throw new Error(`Unknown exercise: ${id}`);

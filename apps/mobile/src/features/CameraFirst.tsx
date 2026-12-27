@@ -1,22 +1,23 @@
 import app from '@coachmate/config/src/app.json';
-import { onStop, SYMPTOMS, URGENT_UNSURE, urgentReply, weekStart, type StopReason } from '@coachmate/rules';
+import { fromCamera } from '@coachmate/exercises';
+import { onStop, SYMPTOMS, trainingAllowed, URGENT_UNSURE, urgentReply, weekStart, type StopReason } from '@coachmate/rules';
 import { LIMITS } from '@coachmate/config';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Linking } from 'react-native';
 import { askCamera, cameraAllowed, prepareCamera } from '../platform/PoseView';
 import { hush } from '../platform/voice';
+import type { LiveSet } from '@coachmate/pose';
 import { today, useApp } from '../state';
 import { Button, Card, Screen, T } from '../ui/components';
 import { FIND_PHRASES, GYM_PHRASES, HOME_PHRASES, LiveFind } from './CameraTestScreen';
 import { useCoachVoice } from './useCoachVoice';
 import { useHome } from './useHome';
 
-export const opening = { done: false }; // the camera opens by itself only once, when the app is opened
 const REASONS: { id: StopReason; label: string }[] = [{ id: 'pain', label: 'Pain in a joint or muscle' }, ...SYMPTOMS];
 const UNSAFE = { id: 'unsafe' as const, label: 'I can’t finish safely' };
 
-// What the app opens with: the camera, which names the exercise and counts it. No profile and no questions are needed.
+// The camera, which names the exercise and counts it. No questions are needed.
 export function CameraFirst() {
   const { repo, user, reload } = useApp(), router = useRouter(), { go } = useLocalSearchParams<{ go?: string }>(); // go: the user just asked for the workout
   const [state, setState] = useState<'opening' | 'live' | 'off' | 'hurt'>('opening');
@@ -24,7 +25,7 @@ export function CameraFirst() {
 
   const [agreed, setAgreed] = useState<true | null>(null); // just now, on this page
   const { home, last, open: carry, start, act, change, drop } = useHome(), [planned, setPlanned] = useState<string | null>(null);
-  useCoachVoice(agreed, home?.id ?? null, home?.plan ? GYM_PHRASES : home ? HOME_PHRASES : FIND_PHRASES);
+  useCoachVoice(agreed, home?.id ?? null, home?.plan ? GYM_PHRASES : home ? HOME_PHRASES : FIND_PHRASES[user?.persona ?? 'none']);
   useEffect(() => { Promise.all([repo.aiAllowed(), repo.micExplained()]).then(([ai, mic]) => { if (ai && mic) setAgreed((v) => v ?? true); }, () => {}); }, [repo]);
   // Today's workout from the plan can be started right here.
   const homeOn = home !== null, hasUser = user !== null;
@@ -43,7 +44,7 @@ export function CameraFirst() {
     } catch (e) { console.error(e); setProblem(`The camera could not be opened. ${e instanceof Error ? e.message : ''}`); setState('off'); }
   }, []);
   useEffect(() => {
-    opening.done = true; prepareCamera();
+    prepareCamera();
     // An open warning sign keeps the camera closed, also after the app is opened again.
     repo.openUrgent().then(async (u) => {
       if (u) { setTold(u.symptom); setState('hurt'); return; }
@@ -54,7 +55,15 @@ export function CameraFirst() {
     }).catch((e) => { console.error(e); setState('off'); });
   }, [repo, open, carry, go]);
 
-  const plan = () => router.replace(user ? '/' : '/onboarding');
+  const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  // Every set is saved the moment it ends, one after the other.
+  const saved = useRef<{ id: string | null; work: Promise<void> }>({ id: null, work: Promise.resolve() }), [unsaved, setUnsaved] = useState(false);
+  const onSet = (set: LiveSet) => {
+    const exerciseId = fromCamera(set.kind), s = saved.current;
+    if (!exerciseId || !user) return;
+    s.work = s.work.then(async () => { s.id = await repo.saveLiveSet(s.id, { exerciseId, reps: set.amount, rest: set.rest, gaps: set.gaps.map((g) => Math.round(g * 100) / 100), faults: set.faults }, today()); }).catch((e) => { console.error(e); setUnsaved(true); });
+  };
+  const onFinish = () => { hush(); void saved.current.work.then(() => { if (saved.current.id) router.replace(`/summary/${saved.current.id}`); else leave(); }); };
   // Every workout runs right here.
   const begin = async (work: () => Promise<void>) => {
     hush();
@@ -69,7 +78,7 @@ export function CameraFirst() {
     try { if (checked) { await repo.resolveUrgent(); if (user) await reload(); } setTold(null); setState('opening'); await open(); } catch (e) { console.error(e); setProblem('That was not saved. Try again.'); }
   };
 
-  if (state === 'live') return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ plan: user ? 'My plan' : 'Make a plan', onPlan: plan, onAgreed: () => setAgreed(true), onQuick: (mode) => { void begin(() => start(mode)); },
+  if (state === 'live') return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ onLeave: leave, onSet, onFinish, unsaved, mayPush: user !== null && trainingAllowed(user.screening, user.urgent !== null) === 'full', mayAdvise: !user?.injuries.length, onAgreed: () => setAgreed(true), onQuick: (mode) => { void begin(() => start(mode)); },
     start: planned ? { title: 'Start my workout', onPress: () => { void begin(async () => carry(await repo.startSession(planned, today()))); } } : null, onSummary: last ? () => router.push(`/summary/${last}`) : null, onHurt: () => { hush(); setProblem(null); setTold(null); setState('hurt'); },
     onUrgent: (symptom) => { hush(); setProblem(symptom ? urgentReply(symptom) : URGENT_UNSURE); setTold(null); setState('hurt'); } }} onClose={(why) => { setProblem(why ?? null); setState('off'); }} />;
   if (state === 'hurt') {
@@ -86,7 +95,7 @@ export function CameraFirst() {
     );
   }
   return (
-    <Screen footer={state === 'off' && <><Button big kind="primary" title="Open the camera" onPress={() => { void open(); }} /><Button title={user ? 'My plan' : 'Make a plan'} onPress={plan} /></>}>
+    <Screen footer={state === 'off' && <><Button big kind="primary" title="Open the camera" onPress={() => { void open(); }} /><Button title="Back" onPress={leave} /></>}>
       <T size="title">{app.name}</T>
       <T live>{state === 'opening' ? 'Opening the camera. Tap Allow if you are asked.' : problem ?? 'The camera is off.'}</T>
       {blocked && <Button title="Open phone settings" onPress={() => { void Linking.openSettings(); }} />}
