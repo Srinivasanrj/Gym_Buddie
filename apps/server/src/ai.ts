@@ -39,7 +39,8 @@ export function aiModel(model: LanguageModel): CoachModel {
       model, temperature, name: 'coach_reply', schema: Reply, spend, maxOutputTokens: 600, timeout: SARVAM.timeouts.chat, instructions: `${RULES}\n\n${facts(a)}`,
       messages: a.messages.map((m) => ({ role: m.role === 'user' ? 'user' as const : 'assistant' as const, content: m.text })),
   });
-  return { reply: (a, spend) => twice((temperature) => once(a, spend, temperature)) };
+  // A little freer than usual, so the coach does not sound the same every time.
+  return { reply: (a, spend) => twice((temperature = 0.7) => once(a, spend, temperature)) };
 }
 
 export function planModel(model: LanguageModel): PlanModel {

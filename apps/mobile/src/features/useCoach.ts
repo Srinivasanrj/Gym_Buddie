@@ -1,6 +1,6 @@
 import { useChat } from '@ai-sdk/react';
 import { LIMITS } from '@coachmate/config';
-import { ACTIONS, isAiAction, moodInText, replyProblem, savedLine, withoutContacts, SYMPTOMS, urgentInText, urgentReply, URGENT_UNSURE, type ActionId, type SymptomId } from '@coachmate/rules';
+import { ACTIONS, freshAction, isAiAction, moodInText, replyProblem, savedLine, withoutContacts, SYMPTOMS, urgentInText, urgentReply, URGENT_UNSURE, type ActionId, type SymptomId } from '@coachmate/rules';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -94,7 +94,9 @@ export function useCoach() {
     }
     // Checked here as well: whatever the server says, a made-up weight is never shown.
     if (meta?.source !== 'ai' || replyProblem(reply, facts)) return sorry('I could not give a good answer to that. Try asking another way.');
-    return coach(reply, isAiAction(meta.action) && meta.action !== 'none' ? meta.action : null, 'ai');
+    const lately = messages.filter((m) => m.metadata?.checked && m.role === 'assistant').slice(-3).map((m) => m.metadata?.action);
+    const action = isAiAction(meta.action) ? freshAction(meta.action, text, lately) : 'none';
+    return coach(reply, action === 'none' ? null : action, 'ai');
   };
 
   // 'consent' means nothing was sent: the user has to be asked first.
