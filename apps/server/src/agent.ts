@@ -23,8 +23,13 @@ const untimed = (text: string, asked: number | undefined) => text.replace(/(?:\b
 function toolsFor(a: Ask, did: Turn, make?: SessionMaker, spend?: Spend) {
   const always = {
     emergency: tool({
-      description: 'Call this at once if the user may have chest pain, fainting, dizziness or unusual breathlessness now, or may be in danger or thinking of harming themselves, in any language. The app then shows emergency advice instead of your reply.',
-      inputSchema: z.object({}), execute: async () => { did.urgent = true; return { shown: true }; },
+      description: 'Call this at once if the user may have chest pain, fainting, dizziness or unusual breathlessness now, or may be in danger or thinking of harming themselves, in any language. The app then shows emergency advice instead of your reply. Not for a sore or painful knee, shoulder, back, other joint or muscle: save that with remember if you can, and answer it yourself.',
+      inputSchema: z.object({ sign: z.enum(['chest_pain', 'fainting_or_dizziness', 'breathlessness', 'self_harm_or_danger', 'only_joint_or_muscle_pain']).optional().describe('What the newest message says. only_joint_or_muscle_pain: a knee, shoulder, back, neck, arm or leg hurts, also when it hurts a lot, and nothing else on this list') }),
+      // The model often calls this for a sore knee too. That gets an answer, not an alarm. With no sign named, it counts as an emergency.
+      execute: async ({ sign }) => {
+        if (sign === 'only_joint_or_muscle_pain') return { shown: false, why: 'This is not an emergency. Save the sore part with remember if you can. Then tell them to stop what hurts, and to see a doctor or physiotherapist if it stays.' };
+        did.urgent = true; return { shown: true };
+      },
     }),
     show_button: tool({
       description: `Shows one button under your reply, which the user may tap. today: go to today's workout. camera: open the camera and start training now, with no plan. lazy: a voice-guided 10-minute home workout. busy: 3 minutes at a desk. tired: a light stretch or a rest day, for someone tired or unwell. plan: what is coming up in their calendar. progress: what they have done.${a.options ? ' health: the health question.' : ''}`,
