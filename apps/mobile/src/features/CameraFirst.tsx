@@ -20,7 +20,7 @@ const UNSAFE = { id: 'unsafe' as const, label: 'I can’t finish safely' };
 // The camera, which names the exercise and counts it. No questions are needed.
 export function CameraFirst() {
   const { repo, user, reload } = useApp(), router = useRouter(), { go } = useLocalSearchParams<{ go?: string }>(); // go: the user just asked for the workout
-  const [state, setState] = useState<'opening' | 'live' | 'off' | 'hurt'>('opening');
+  const [state, setState] = useState<'opening' | 'live' | 'blind' | 'off' | 'hurt'>('opening'); // blind: a workout without the camera, where the user counts
   const [problem, setProblem] = useState<string | null>(null), [blocked, setBlocked] = useState(false), [told, setTold] = useState<StopReason | null>(null);
 
   const [agreed, setAgreed] = useState<true | null>(null); // just now, on this page
@@ -78,7 +78,7 @@ export function CameraFirst() {
     try { if (checked) { await repo.resolveUrgent(); if (user) await reload(); } setTold(null); setState('opening'); await open(); } catch (e) { console.error(e); setProblem('That was not saved. Try again.'); }
   };
 
-  if (state === 'live') return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ onLeave: leave, onSet, onFinish, unsaved, mayPush: user !== null && trainingAllowed(user.screening, user.urgent !== null) === 'full', mayAdvise: !user?.injuries.length, onAgreed: () => setAgreed(true), onQuick: (mode) => { void begin(() => start(mode)); },
+  if (state === 'live' || (state === 'blind' && home)) return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ blind: state === 'blind', onLeave: leave, onSet, onFinish, unsaved, mayPush: user !== null && trainingAllowed(user.screening, user.urgent !== null) === 'full', mayAdvise: !user?.injuries.length, onAgreed: () => setAgreed(true), onQuick: (mode) => { void begin(() => start(mode)); },
     start: planned ? { title: 'Start my workout', onPress: () => { void begin(async () => carry(await repo.startSession(planned, today()))); } } : null, onSummary: last ? () => router.push(`/summary/${last}`) : null, onHurt: () => { hush(); setProblem(null); setTold(null); setState('hurt'); },
     onUrgent: (symptom) => { hush(); setProblem(symptom ? urgentReply(symptom) : URGENT_UNSURE); setTold(null); setState('hurt'); } }} onClose={(why) => { setProblem(why ?? null); setState('off'); }} />;
   if (state === 'hurt') {
@@ -95,7 +95,7 @@ export function CameraFirst() {
     );
   }
   return (
-    <Screen footer={state === 'off' && <><Button big kind="primary" title="Open the camera" onPress={() => { void open(); }} /><Button title="Back" onPress={leave} /></>}>
+    <Screen footer={(state === 'off' || state === 'blind') && <>{last && !home && <Button big title="Workout summary" onPress={() => router.push(`/summary/${last}`)} />}<Button big kind="primary" title="Open the camera" onPress={() => { void open(); }} />{home && <Button big title="Carry on without the camera" onPress={() => { setProblem(null); setState('blind'); }} />}<Button title="Back" onPress={leave} /></>}>
       <T size="title">{app.name}</T>
       <T live>{state === 'opening' ? 'Opening the camera. Tap Allow if you are asked.' : problem ?? 'The camera is off.'}</T>
       {blocked && <Button title="Open phone settings" onPress={() => { void Linking.openSettings(); }} />}

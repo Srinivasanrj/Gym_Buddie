@@ -68,3 +68,9 @@ test('a finished workout is kept when the model only adds blank space until it i
   const model = sarvam('test', (async () => { calls++; return new Response(JSON.stringify({ id: '1', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: text } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }), { headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch)('x');
   assert.deepEqual(await sessionMaker(model)({ style: 'friendly', facts: [], options, messages: [{ role: 'user', text: 'push' }] }), { sessions: [push] }); assert.equal(calls, 1);
 });
+test('a sore joint is answered, and is not an emergency', async () => {
+  const sore = agent([[['emergency', { sign: 'only_joint_or_muscle_pain' }]], 'Stop that exercise for now, and see a physio if it stays.']);
+  assert.deepEqual((await answer(wire('my knee hurts'), sore.model)).body, { source: 'ai', reply: 'Stop that exercise for now, and see a physio if it stays.', action: 'none' });
+  const danger = agent([[['emergency', { sign: 'chest_pain' }]], 'Hmm']);
+  assert.deepEqual((await answer(wire('me duele el pecho'), danger.model)).body, { source: 'safety_rule', symptom: null });
+});

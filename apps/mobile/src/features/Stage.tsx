@@ -21,7 +21,7 @@ import type { useBuddy } from './useBuddy';
 
 // Everything that is shown on top of the live camera picture. What a tap does is decided by its owner.
 export type Count = { big: string; unit: string; small: string };
-export type First = { onLeave: () => void; onSet: (set: LiveSet) => void; onFinish: () => void; unsaved: boolean; mayPush: boolean; mayAdvise: boolean; onHurt: () => void; onAgreed: () => void; onQuick: (mode: DayMode) => void; start?: { title: string; onPress: () => void } | null; onSummary?: (() => void) | null };
+export type First = { blind?: boolean; onLeave: () => void; onSet: (set: LiveSet) => void; onFinish: () => void; unsaved: boolean; mayPush: boolean; mayAdvise: boolean; onHurt: () => void; onAgreed: () => void; onQuick: (mode: DayMode) => void; start?: { title: string; onPress: () => void } | null; onSummary?: (() => void) | null };
 export type HomeControls = { exerciseId: string; held: boolean; steps: readonly string[]; getReady: boolean; tip: string | null; note: string | null; mayHear: boolean; onHold: () => void; onSkip: () => void; onEnd: () => void; onHear: (yes: boolean) => void; onHow: () => void; gym: GymControls | null };
 type GymControls = { resting: boolean; reps: number; timed: boolean; onDone: (() => void) | null; onRest: () => void; onFix: () => void; weight: { text: string; less: () => void; more: () => void; read: (() => void) | null } | null; film: Film | null; filming: boolean; askFilm: (() => void) | null; scan: { onRead: Parameters<typeof WeightCamera>[0]['onRead']; onStop: () => void } | null };
 type StageProps = Pick<PoseViewProps, 'onFrame' | 'onEngine' | 'onProblem'> & Count & { onDone: () => void; onCancel?: () => void; onFinish?: () => void; sets?: LiveSet[]; onFacing?: (f: Facing) => void; buddy?: ReturnType<typeof useBuddy>; first?: First; home?: HomeControls; sheet?: ReactNode };
@@ -55,10 +55,11 @@ function Screen({ first, buddy, home, sheet, big, unit, small, sets = [], onDone
     if (!buddy) return;
     if (home) { if (buddy.hears || home.mayHear) home.onHear(!buddy.hears); else setAsking(true); } else if (buddy.talking) buddy.stopTalking(); else setAsking(true);
   };
-  const status = !front ? 'Camera off' : gym?.filming ? 'Recording. Stays on this device' : 'Camera on, not recording';
+  const blind = first?.blind ?? false, counts = blind && gym && !gym.timed && !gym.resting; // blind: no camera, so the user counts
+  const status = !front || blind ? 'Camera off' : gym?.filming ? 'Recording. Stays on this device' : 'Camera on, not recording';
   return (
     <View style={s.stage}>
-      {gym?.scan ? <WeightCamera active={front && !sheet} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : <PoseView active={front} facing={facing} film={gym?.film} {...camera} />}
+      {gym?.scan ? <WeightCamera active={front && !sheet} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : !blind && <PoseView active={front} facing={facing} film={gym?.film} {...camera} />}
       <View style={[s.shade, { top: 0, height: 380, backgroundImage: STAGE.top }]} />
       <View style={[s.shade, { bottom: 0, height: 340, backgroundImage: STAGE.bottom }]} />
 
@@ -72,7 +73,7 @@ function Screen({ first, buddy, home, sheet, big, unit, small, sets = [], onDone
           <Words kind="title" color={STAGE.ink} live style={ready ? s.ask : s.name}>{small}</Words>
           {!ready && <Number text={big} long={big.length > 3} />}
           {!ready && <Words kind="title" color={STAGE.ink}>{unit}</Words>}
-          {home?.note && <Words kind="strong" color={STAGE.ink} live style={s.mid}>{home.note}</Words>}
+          {counts ? <Words kind="strong" color={STAGE.ink} style={s.mid}>Do your set, then tap Count myself.</Words> : home?.note && <Words kind="strong" color={STAGE.ink} live style={s.mid}>{home.note}</Words>}
         </View>
         {gym?.weight && (
           <View style={s.weight}>
@@ -103,7 +104,7 @@ function Screen({ first, buddy, home, sheet, big, unit, small, sets = [], onDone
             </View>
           </View>
         )}
-        {home?.tip && !said?.asked && <Words kind="note" color={STAGE.ink} style={s.mid}>{home.tip}</Words>}
+        {home?.tip && !blind && !said?.asked && <Words kind="note" color={STAGE.ink} style={s.mid}>{home.tip}</Words>}
         {first && !home && ready && !sets.length && !said?.asked && <Words kind="note" color={STAGE.soft} style={s.mid}>For adults. Stop if you feel pain or unwell. No picture leaves this device. Make sure nobody else is in view.</Words>}
 
         {sets.length > 0 && (
@@ -114,14 +115,14 @@ function Screen({ first, buddy, home, sheet, big, unit, small, sets = [], onDone
         <View style={s.row}>
           {gym?.scan ? <Pill title="I’ll set it myself" onPress={gym.scan.onStop} /> : gym?.resting ? <><Pill kind="main" title="Next set" onPress={gym.onRest} /><Pill title="Fix last set" onPress={gym.onFix} /></> : gym?.onDone && <Pill kind="main" title={gym.reps || gym.timed ? 'Set done' : 'Count myself'} onPress={gym.onDone} />}
           {home && <>{(!gym || home.held || gym.timed) && <Pill title={home.held ? 'Carry on' : 'Pause'} onPress={home.onHold} />}<Pill title="Skip" onPress={home.onSkip} /></>}
-          {gym?.askFilm && <Pill title="Film it" onPress={gym.askFilm} />}
+          {gym?.askFilm && !blind && <Pill title="Film it" onPress={gym.askFilm} />}
           {!home && !sets.length && first?.start && <Pill title={first.start.title} onPress={first.start.onPress} />}
           {!home && !sets.length && first?.onSummary && <Pill title="Workout summary" onPress={first.onSummary} />}
         </View>
         <View style={s.dock}>
           <Frost radius={34} />
           {buddy?.canTalk && <Icon plain icon={hearing ? Mic : MicOff} label={hearing ? 'Microphone off' : 'Talk to me'} on={hearing} onPress={mic} />}
-          {(!home || (gym && !gym.reps && !gym.resting)) && <Icon plain icon={SwitchCamera} label="Turn camera" onPress={turn} />}
+          {!blind && (!home || (gym && !gym.reps && !gym.resting)) && <Icon plain icon={SwitchCamera} label="Turn camera" onPress={turn} />}
           {first && <Icon plain icon={HeartPulse} label="Something hurts" tint={STAGE.hurt} onPress={first.onHurt} />}
           <View style={s.push} />
           {onCancel && <Pill title="Cancel" onPress={onCancel} />}
