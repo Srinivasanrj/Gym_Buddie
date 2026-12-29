@@ -81,6 +81,8 @@ export function useCoach() {
     if (on) { const newest = messages.filter((m) => m.metadata?.checked).at(-1); if (newest?.role === 'assistant') read(textOf(newest)); } else hush();
     try { await repo.setChatAloud(on); } catch (e) { console.error(e); setProblem('That choice was not saved.'); }
   };
+  // Someone who talks or picks a voice wants to hear the answers, unless they turned that off.
+  const hear = async () => { if (aloud === null && await repo.voiceOn()) { reading.current = true; setAloud(true); await repo.setChatAloud(true); } };
   const run = async (work: () => Promise<Told | null | void>) => {
     if (busy.current) return;
     busy.current = true; setProblem(null); setSymptom(null); setNoted(null);
@@ -100,7 +102,7 @@ export function useCoach() {
       const what = (Object.keys(m) as (keyof Memory)[]).filter((k) => !((k === 'name' || k === 'goal' || k === 'experience' || k === 'purpose' || k === 'gymTime') && user[k] === m[k])).flatMap((k) => REMEMBERED[k] ?? []);
       if (what.length) setNoted(`Remembered ${what.join(', ')}`);
     }
-    if (persona) { await repo.setPersona(persona); setVoicePersona(persona); }
+    if (persona) { await repo.setPersona(persona); setVoicePersona(persona); await hear(); }
     if (m || persona) await reload();
     return sessions?.length ? { workouts: await repo.addCustom(sessions, today()) } : {};
   };
@@ -140,7 +142,7 @@ export function useCoach() {
 
   // The new voice says hello at once, so the user hears who they picked.
   const become = async (who: Persona, asked?: string) => {
-    await repo.setPersona(who); setVoicePersona(who); await reload();
+    await repo.setPersona(who); setVoicePersona(who); await hear(); await reload();
     if (asked) await tell(mine(asked));
     if (messages.length || asked) await tell(coach(PICKED[who]));
     if (await repo.voiceOn()) say(PICKED[who], { chat: true });
@@ -157,8 +159,7 @@ export function useCoach() {
     if (!urgent && !fixed && !ai && COACH_URL && !alone.current) return 'consent';
     hush();
     void run(async () => {
-      // Someone who talks wants to hear the answer, unless they turned that off.
-      if (spoken && aloud === null && await repo.voiceOn()) { reading.current = true; setAloud(true); await repo.setChatAloud(true); }
+      if (spoken) await hear();
       if (urgent) { await tell(mine(text)); setSymptom(urgent); return coach(urgentReply(urgent), null, 'safety_rule'); }
       if (fixed) { await tell(mine(text)); return byRules(text); }
       if (ai) {

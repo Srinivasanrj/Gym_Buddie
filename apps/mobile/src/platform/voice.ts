@@ -9,7 +9,7 @@ import { PACK as BESTIE } from './voicePackBestie';
 
 // One person talks, never a mix. With the AI allowed, that is Sarvam's voice for every line, from the chat to the count.
 // Without it, or once Sarvam cannot be reached, it is the recorded voice that comes with the app, and it stays that until the next page.
-// In the chat, a line that this voice cannot say is only shown. The device's own voice is the last resort in a workout, where nobody reads.
+// The device's own voice, picked to match the buddy, is the last resort, so a line is never lost in silence.
 let owner: { workout: string | null; language: Language } | null = null; // null: Sarvam may not be used
 let lost = false; // Sarvam could not be reached on this page
 const kept = new Map<string, string>(); // phrases that are ready to play
@@ -73,16 +73,16 @@ function play([source, ...rest]: AudioSource[], instead: () => void, onEnd?: () 
 
 // onEnd: once the line has been said, unless another one took its place.
 // A new line always replaces the one before, so the voice never falls behind.
-// chat: the words are on the screen as well, so it may take longer, and silence is better than another voice.
+// chat: the words are on the screen as well, so it may take longer, and one failure does not give up Sarvam for the whole page.
 export function say(text: string, { chat = false, onEnd }: { chat?: boolean; onEnd?: () => void } = {}): void {
   hush();
-  const mine = turn, last = () => { if (chat) onEnd?.(); else own(text, onEnd); };
+  const mine = turn, last = () => own(text, onEnd);
   const house = () => { const pack = inLanguage(text) ? null : recorded(text); if (pack) play(pack, last, onEnd); else last(); };
   if (!owner || lost) return house();
-  const ready = kept.get(keyOf(text)), failed = () => { if (mine !== turn) return; if (chat) return onEnd?.(); lost = true; house(); };
+  const ready = kept.get(keyOf(text)), failed = () => { if (!chat) lost = true; house(); }; // play has checked the turn already, and changed it
   if (ready) return play([{ uri: ready }], failed, onEnd);
   askServer<{ id: string }>('/speak', { text, language: inLanguage(text), persona: persona ?? undefined }, { workout: owner.workout, seconds: chat ? 8 : 4 })
-    .then(({ id }) => { if (mine === turn) play([{ uri: `${COACH_URL}/audio/${id}.mp3` }], failed, onEnd); }, failed);
+    .then(({ id }) => { if (mine === turn) play([{ uri: `${COACH_URL}/audio/${id}.mp3` }], failed, onEnd); }, () => { if (mine === turn) failed(); });
 }
 
 // Gets fixed phrases ready before they are needed. Stops at the first problem, and tries again next time.
