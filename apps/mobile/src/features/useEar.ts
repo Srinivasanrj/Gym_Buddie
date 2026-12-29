@@ -12,7 +12,7 @@ export function useEar(onHeard: (text: string) => void, onWords: (text: string) 
   const [on, setOn] = useState(false);
   const latest = useRef({ onHeard, onWords, coachTalks, onTrouble });
   useEffect(() => { latest.current = { onHeard, onWords, coachTalks, onTrouble }; });
-  const now = useRef({ on: false, gate: new VoiceGate(), kept: [] as ArrayBuffer[], seconds: 0, socket: null as WebSocket | null, workout: null as string | null, notBefore: 0 });
+  const now = useRef({ on: false, gate: new VoiceGate(), kept: [] as ArrayBuffer[], seconds: 0, socket: null as WebSocket | null, workout: null as string | null, notBefore: 0, tap: null as ((sound: ArrayBuffer) => void) | null });
 
   const open = useCallback(() => {
     const s = now.current, line = new WebSocket(`${COACH_URL!.replace(/^http/, 'ws')}/listen${s.workout ? `?workout=${s.workout}` : ''}`);
@@ -39,6 +39,7 @@ export function useEar(onHeard: (text: string) => void, onWords: (text: string) 
 
   const hears = useCallback((sound: ArrayBuffer) => {
     const s = now.current;
+    s.tap?.(sound);
     if (!s.on) return;
     if (s.socket?.readyState === WebSocket.OPEN) return s.socket.send(sound);
     const seconds = sound.byteLength / 2 / 16_000;
@@ -70,6 +71,17 @@ export function useEar(onHeard: (text: string) => void, onWords: (text: string) 
     });
     return () => sub.remove();
   }, [record, silence, stop]);
+  // A few seconds of what the microphone hears, to find out which song is on. It uses the open microphone, or opens it just for this. null: not allowed.
+  const clip = useCallback(async (seconds: number): Promise<Int16Array | null> => {
+    const s = now.current, parts: Int16Array[] = [];
+    if (s.tap || (!s.on && !await record())) return null;
+    s.tap = (sound) => { parts.push(new Int16Array(sound)); };
+    await new Promise((done) => setTimeout(done, seconds * 1000));
+    s.tap = null; if (!s.on) silence();
+    const all = new Int16Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0;
+    for (const p of parts) { all.set(p, at); at += p.length; }
+    return all.length < seconds * 8000 ? null : all;
+  }, [record, silence]);
   const isOn = useCallback(() => now.current.on, []);
-  return { on, start, stop, isOn };
+  return { on, start, stop, isOn, clip };
 }

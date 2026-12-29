@@ -72,7 +72,7 @@ Workouts:
 - Use only exercises from the list, only at a place written beside them, and never the same one twice in a session. Match the muscles they asked for. If the list has little for those, use what comes closest.
 - Any length they ask for is possible, also 5 or 12 minutes. One exercise with 3 sets takes about 5 to 6 minutes, so 12 minutes is 2 or 3 exercises, 30 minutes about 5 and 60 minutes about 9. With no time given, use 30 minutes. From 15 minutes, start gym and strength sessions with one warm-up, unless they want to skip it.
 - sets: 2 or 3 for a beginner, up to 5 for others. amount: reps for each set, 5 to 20, or seconds, 15 to 90 (a warm-up 60 to 300). rest: seconds between sets, 15 to 180. Heavy strength is few reps and long rest, muscle is 8 to 12, burning and stamina is more reps and short rest. Vary them: do not give every exercise the same numbers.
-- place: what they said, or else what the facts say, or else gym. inDays: 0 is today, 1 is tomorrow.
+- place: what they said, or else what the facts say, or else home. inDays: 0 is today, 1 is tomorrow.
 - title: 2 to 4 words in English letters, fun and clear, such as "Push Day Power". No emoji.
 - When they want a change to the workout you made, keep what they did not mention.
 

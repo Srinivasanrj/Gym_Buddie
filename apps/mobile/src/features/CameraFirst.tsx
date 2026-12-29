@@ -13,6 +13,8 @@ import { Button, Card, Screen, T } from '../ui/components';
 import { FIND_PHRASES, GYM_PHRASES, HOME_PHRASES, LiveFind } from './CameraTestScreen';
 import { useCoachVoice } from './useCoachVoice';
 import { useHome } from './useHome';
+import { usePlanner } from './usePlanner';
+import type { KeepClip } from './useFilm';
 
 const REASONS: { id: StopReason; label: string }[] = [{ id: 'pain', label: 'Pain in a joint or muscle' }, ...SYMPTOMS];
 const UNSAFE = { id: 'unsafe' as const, label: 'I can’t finish safely' };
@@ -24,7 +26,7 @@ export function CameraFirst() {
   const [problem, setProblem] = useState<string | null>(null), [blocked, setBlocked] = useState(false), [told, setTold] = useState<StopReason | null>(null);
 
   const [agreed, setAgreed] = useState<true | null>(null); // just now, on this page
-  const { home, last, open: carry, start, act, change, drop } = useHome(), [planned, setPlanned] = useState<string | null>(null);
+  const { home, last, open: carry, start, startMade, act, change, drop } = useHome(), { made, make, clear, sheet: planSheet, asks: planAsks } = usePlanner(agreed === true), [planned, setPlanned] = useState<string | null>(null);
   useCoachVoice(agreed, home?.id ?? null, home?.plan ? GYM_PHRASES : home ? HOME_PHRASES : FIND_PHRASES[user?.persona ?? 'none']);
   useEffect(() => { Promise.all([repo.aiAllowed(), repo.micExplained()]).then(([ai, mic]) => { if (ai && mic) setAgreed((v) => v ?? true); }, () => {}); }, [repo]);
   // Today's workout from the plan can be started right here.
@@ -58,10 +60,12 @@ export function CameraFirst() {
   const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
   // Every set is saved the moment it ends, one after the other.
   const saved = useRef<{ id: string | null; work: Promise<void> }>({ id: null, work: Promise.resolve() }), [unsaved, setUnsaved] = useState(false);
-  const onSet = (set: LiveSet) => {
+  const onSet = (set: LiveSet, keep?: KeepClip) => {
     const exerciseId = fromCamera(set.kind), s = saved.current;
     if (!exerciseId || !user) return;
-    s.work = s.work.then(async () => { s.id = await repo.saveLiveSet(s.id, { exerciseId, reps: set.amount, rest: set.rest, gaps: set.gaps.map((g) => Math.round(g * 100) / 100), faults: set.faults }, today()); }).catch((e) => { console.error(e); setUnsaved(true); });
+    s.work = s.work.then(async () => { s.id = await repo.saveLiveSet(s.id, { exerciseId, reps: set.amount, rest: set.rest, gaps: set.gaps.map((g) => Math.round(g * 100) / 100), faults: set.faults }, today());
+      const item = keep && s.id ? (await repo.getSession(s.id))?.items.at(-1) : null;
+      if (item) keep!({ sessionId: s.id!, itemId: item.id, setNo: item.logs.length, exerciseId }); }).catch((e) => { console.error(e); setUnsaved(true); });
   };
   const onFinish = () => { hush(); void saved.current.work.then(() => { if (saved.current.id) router.replace(`/summary/${saved.current.id}`); else leave(); }); };
   // Every workout runs right here.
@@ -78,7 +82,8 @@ export function CameraFirst() {
     try { if (checked) { await repo.resolveUrgent(); if (user) await reload(); } setTold(null); setState('opening'); await open(); } catch (e) { console.error(e); setProblem('That was not saved. Try again.'); }
   };
 
-  if (state === 'live') return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ onLeave: leave, onSet, onFinish, unsaved, mayPush: user !== null && trainingAllowed(user.screening, user.urgent !== null) === 'full', mayAdvise: !user?.injuries.length, onAgreed: () => setAgreed(true), onQuick: (mode) => { void begin(() => start(mode)); },
+  if (state === 'live') return <LiveFind guided={{ home, change, act, mic: agreed === true }} first={{ onLeave: leave, onSet, onFinish, unsaved, mayPush: user !== null && trainingAllowed(user.screening, user.urgent !== null) === 'full', mayAdvise: !user?.injuries.length, onAgreed: () => setAgreed(true), onPlan: make, planSheet, planAsks,
+    made: made && { title: made.title, onPress: () => { clear(); void begin(async () => { if (made.id) await carry(await repo.startSession(made.id, today())); else startMade(made.exercises); }); } }, onQuick: (mode) => { void begin(() => start(mode)); },
     start: planned ? { title: 'Start my workout', onPress: () => { void begin(async () => carry(await repo.startSession(planned, today()))); } } : null, onSummary: last ? () => router.push(`/summary/${last}`) : null, onHurt: () => { hush(); setProblem(null); setTold(null); setState('hurt'); },
     onUrgent: (symptom) => { hush(); setProblem(symptom ? urgentReply(symptom) : URGENT_UNSURE); setTold(null); setState('hurt'); } }} onClose={(why) => { setProblem(why ?? null); setState('off'); }} />;
   if (state === 'hurt') {

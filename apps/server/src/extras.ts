@@ -24,11 +24,11 @@ export function fileType(file: Uint8Array): FileType | null {
   return found ? { mime: found[0], ending: found[1] } : null;
 }
 // 16-bit sound with one channel and 16,000 samples a second, as the app records it. Returns its length in seconds, or null for anything else.
-export function wavSeconds(file: Uint8Array): number | null {
+export function wavSeconds(file: Uint8Array, rate = 16000): number | null {
   if (file.length <= 44) return null;
   const v = new DataView(file.buffer, file.byteOffset, file.length), word = (at: number) => String.fromCharCode(...file.subarray(at, at + 4));
-  const good = word(0) === 'RIFF' && word(8) === 'WAVE' && word(36) === 'data' && v.getUint16(20, true) === 1 && v.getUint16(22, true) === 1 && v.getUint32(24, true) === 16000 && v.getUint16(34, true) === 16;
-  return good ? (file.length - 44) / 32000 : null;
+  const good = word(0) === 'RIFF' && word(8) === 'WAVE' && word(36) === 'data' && v.getUint16(20, true) === 1 && v.getUint16(22, true) === 1 && v.getUint32(24, true) === rate && v.getUint16(34, true) === 16;
+  return good ? (file.length - 44) / (rate * 2) : null;
 }
 
 const NONE = 'none of these';

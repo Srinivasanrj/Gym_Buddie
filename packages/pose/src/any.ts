@@ -18,7 +18,7 @@ export class AnyCounter {
   now: Done | null = null;         // the current set, or the last one
   readonly sets: Done[] = [];
   hint: string | null = null;      // what is not in the picture, while no exercise is named
-  private readonly counters = IDS.map((id) => ({ id, counter: new RepCounter(id), reps: [] as number[] }));
+  private readonly counters = IDS.map((id) => ({ id, counter: new RepCounter(id), reps: [] as number[], took: new Map<number, { seconds: number; size: number }>() }));
   private other: { kind: Kind; since: number } | null = null;
   private last: number | null = null;
 
@@ -28,8 +28,8 @@ export class AnyCounter {
     this.last = t;
     for (const c of this.counters) {
       if (lost) c.counter.update(null, aspect, t);
-      for (const e of c.counter.update(landmarks, aspect, t).events) if (e.type === 'rep') c.reps.push(t);
-      while (c.reps.length && c.reps[0] < t - KEEP && c.id !== this.now?.kind) c.reps.shift();
+      for (const e of c.counter.update(landmarks, aspect, t).events) if (e.type === 'rep') { c.reps.push(t); c.took.set(t, { seconds: e.seconds, size: e.size ?? 1 }); }
+      while (c.reps.length && c.reps[0] < t - KEEP && c.id !== this.now?.kind) c.took.delete(c.reps.shift()!);
     }
     this.eyes.frame(landmarks, aspect, t);
     const kind = this.eyes.kind;
@@ -48,6 +48,12 @@ export class AnyCounter {
 
   // Reps so far of an exercise that is only guessed.
   reps(kind: Kind) { const all = this.times(kind), now = this.last ?? 0; let n = 0, next = now; for (const t of [...all].reverse()) { if (next - t > TOGETHER) break; n++; next = t; } return n; }
+
+  // When the reps of an exercise were done, oldest first.
+  when(kind: Kind): readonly number[] { return this.times(kind); }
+  // How many seconds of movement the rep at time t was.
+  took(kind: Kind, t: number): number { return this.mark(kind, t).seconds; }
+  mark(kind: Kind, t: number) { return { at: t, seconds: 0, size: 1, ...this.counters.find((c) => c.id === kind)?.took.get(t) }; }
 
   private missing(l: readonly Landmark[]) {
     const out = (...ids: number[]) => ids.every((i) => l[i].visibility < 0.5 || l[i].y > 1.02);

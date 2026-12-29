@@ -30,6 +30,7 @@ export class CameraSet {
   private check: PositionCheck;
   private tracker: RepCounter;
   private last: number | null = null;   // the last picture with a person in it
+  private lone: { t: number; seconds: number; size: number } | null = null; // a first rep. It counts once the second one follows, as one movement alone may be a sip of water
   private seen: number | null = null;   // the last picture with every joint in view
   private moved = 0;
   private waiting: number | null = null; // since when nobody has been in view
@@ -73,6 +74,12 @@ export class CameraSet {
     }
     let message = crowded ? CROWD : out.message ?? (this.slow ? SLOW : this.view.reps ? 'Keep going' : 'Start when you are ready');
     for (const e of out.events) {
+      if (e.type === 'rep' && !this.view.reps && this.goal > 1) {
+        const one = this.lone && t - this.lone.t <= EARLY_GAP ? this.lone : null;
+        this.lone = { t, seconds: e.seconds, size: e.size ?? 1 }; this.moved = t;
+        if (!one) continue;
+        this.repSeconds.push(Math.round(one.seconds * 10) / 10); this.marks.push({ at: one.t, seconds: one.seconds, size: one.size }); this.set({ reps: 1 });
+      }
       if (e.type === 'rep') { this.moved = t; this.repSeconds.push(Math.round(e.seconds * 10) / 10); this.marks.push({ at: t, seconds: e.seconds, size: e.size ?? 1 }); this.set({ reps: this.view.reps + 1 }); if (this.full()) return; this.say(String(this.view.reps)); message = 'Keep going'; }
       else if (e.type === 'partial') { this.moved = t; this.say(`Not counted. ${e.cue}.`); message = `Not counted. ${e.cue}`; this.hold(message, t); }
     }

@@ -1,6 +1,6 @@
 import Constants from 'expo-constants';
-import type { Persona } from '@coachmate/rules';
-import { readFriend } from './friend.ts';
+import type { CustomDraft, Persona, SymptomId } from '@coachmate/rules';
+import { readFriend, readMade } from './friend.ts';
 
 // The address of the coach server. It is not a secret: the AI key stays on the server.
 // During development it is the computer that runs the app's dev server.
@@ -11,7 +11,7 @@ export const COACH_URL: string | null = process.env.EXPO_PUBLIC_COACH_URL || (de
 type Options = { workout?: string | null; seconds: number };
 export const askServer = <T>(path: '/plan' | '/summary' | '/speak' | '/steps' | '/caption' | '/dub', body: object, options: Options) => post<T>(path, JSON.stringify(body), 'application/json', options);
 // A sound or a picture the user chose to send.
-export const sendFile = <T>(path: '/note' | '/import', bytes: Uint8Array<ArrayBuffer>, type: string, options: Options) => post<T>(path, bytes, type, options);
+export const sendFile = <T>(path: '/note' | '/import' | '/song', bytes: Uint8Array<ArrayBuffer>, type: string, options: Options) => post<T>(path, bytes, type, options);
 async function post<T>(path: string, body: string | Uint8Array<ArrayBuffer>, type: string, { workout, seconds }: Options): Promise<T> {
   if (!COACH_URL) throw new Error('There is no coach server.');
   const stop = new AbortController(), timer = setTimeout(() => stop.abort(), seconds * 1000);
@@ -37,6 +37,16 @@ export async function getDub(text: string, language: string, workout: string, st
     if (res.status !== 202) throw new Error(`The dub failed: ${res.status}`);
   }
   throw new Error('The dub took too long.');
+}
+
+// A workout the buddy makes for what the user just said. null: it made none. The app checks it before it is saved.
+export async function askWorkout(text: string, facts: string[], options: { gym: string[]; home: string[] }, persona: Persona | null, seconds: number): Promise<{ danger: true; symptom: SymptomId | null } | { danger: false; made: CustomDraft | null }> {
+  const res = await fetch(`${COACH_URL}/chat`, { method: 'POST', signal: AbortSignal.timeout(seconds * 1000), headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ style: 'funny', persona, facts, options, messages: [{ id: '0', role: 'user', parts: [{ type: 'text', text }] }] }) });
+  if (!res.ok) throw new Error(`The coach server answered ${res.status}.`);
+  const stream = await res.text(), made = readMade(stream);
+  if (made) return { danger: false, made };
+  const got = readFriend(stream);
+  return got.danger ? got : { danger: false, made: null };
 }
 
 // One spoken turn with the coach. The server sends its answer as an AI SDK chat stream, here read in one go.

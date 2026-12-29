@@ -1,5 +1,5 @@
 import { exercise } from '@coachmate/exercises';
-import { guide, nextStep, outcome, quickWorkout, summaryLine, type DayMode } from '@coachmate/rules';
+import { guide, nextStep, outcome, quickWorkout, summaryLine, type DayMode, type PlannedExercise } from '@coachmate/rules';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { Item, Session } from '../db/types';
@@ -21,6 +21,8 @@ export function useHome() {
     const { exercises } = quickWorkout(mode, today(), { goal: 'health', experience: 'beginner', injuries: [], equipment: [], freeDays: [], training: 'gentle' });
     setHome({ id: null, plan: null, items: exercises.map((e, i) => ({ ...e, id: String(i), status: 'pending', targetKg: null, reason: null, logs: [] })) });
   };
+  // One that the buddy made, for somebody without a profile. Nothing is saved.
+  const startMade = (exercises: PlannedExercise[]) => { setLast(null); setHome({ id: null, plan: null, items: exercises.map((e, i) => ({ ...e, id: String(i), status: 'pending', targetKg: null, reason: null, logs: [] })) }); };
   // Shows what is left, or closes the workout and gives back the closing line.
   const settle = async (next: Home, ended: boolean): Promise<string | null> => {
     if (!ended && homeStep(next)) { setHome(next); return null; }
@@ -52,10 +54,10 @@ export function useHome() {
       return await settle(next, what === 'end');
     } finally { busy.current = false; }
   };
-  return { home, last, open, start, act, change, drop: () => setHome(null) };
+  return { home, last, open, start, startMade, act, change, drop: () => setHome(null) };
 }
 
-export type HomeView = { big: string; unit: string; small: string; exerciseId: string; steps: readonly string[]; getReady: boolean };
+export type HomeView = { big: string; unit: string; small: string; exerciseId: string; steps: readonly string[]; getReady: boolean; work: 'reps' | 'seconds' | null; set: string };
 // The clock and the voice of the set that is on now. held: it waits, for example while somebody is talking.
 export function useGuide(home: Home | null, held: boolean, speak: (text: string) => void, onSet: () => void): HomeView | null {
   const step = home && homeStep(home), item = step ? home.items[step.index] : null, key = item ? `${item.id}-${step!.setNumber}` : null;
@@ -92,6 +94,6 @@ export function useGuide(home: Home | null, held: boolean, speak: (text: string)
     big: at >= plan.workEnd ? 'Done' : phase.kind === 'work' && e.measure === 'reps' ? String(counted) : String(left),
     unit: { rest: 'Rest', ready: 'Get ready', work: e.measure === 'reps' ? `of ${amount}` : 'seconds left' }[phase.kind],
     small: `${e.name}, ${amount}. Exercise ${step.index + 1} of ${home!.items.length}${item.sets > 1 ? `, set ${step.setNumber} of ${item.sets}` : ''}`,
-    exerciseId: item.exerciseId, steps: e.steps, getReady: phase.kind === 'ready',
+    exerciseId: item.exerciseId, steps: e.steps, getReady: phase.kind === 'ready', work: phase.kind === 'work' && at < plan.workEnd ? e.measure : null, set: `${item.id}-${step.setNumber}`,
   };
 }

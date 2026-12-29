@@ -2,7 +2,7 @@ import { LIMITS } from '@coachmate/config';
 import { answerToOffer, buddyLines, buddyTurn, homeCommand, isOwnVoice, learnedReply, learnFrom, moodInText, quickLine, replyProblem, urgentInText, wantsQuiet, withoutContacts, type BuddyLine, type DayMode, type HomeCommand, type Mood, type SymptomId } from '@coachmate/rules';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { askFriend, COACH_URL, type FriendTurn } from '../ai';
-import { hush, mayTalk, say, setVoiceOwner } from '../platform/voice';
+import { hush, mayTalk, overMusic, say, setVoiceOwner } from '../platform/voice';
 import { today, useApp } from '../state';
 import { useEar } from './useEar';
 
@@ -12,15 +12,18 @@ export type Said = { text: string; by: 'app' | 'ai'; asked?: string; offer?: Day
 // The friend on the opening camera page. It counts, jokes when nothing happens and, only after the user turned it on, listens and answers.
 // Counting comes first: a rep always ends whatever is being said.
 // The microphone stays on until the user turns it off or leaves the page, so an answer to a question is never missed.
-export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart: (mode: DayMode) => void) {
+export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart: (mode: DayMode) => void, onAsk?: (text: string) => string | null) {
   const { repo, user } = useApp();
   const [on, setOn] = useState(true), [said, setSaid] = useState<Said | null>(null), [talking, setTalking] = useState(false), [thinking, setThinking] = useState<string | null>(null);
   const [pick] = useState(() => buddyLines()), persona = user?.persona ?? null, line = useCallback((kind: BuddyLine) => pick(kind, persona), [pick, persona]);
   const [waiting, setWaiting] = useState(false); // the user is talking, or gets an answer: a guided workout waits
-  const now = useRef({ own: null as ((text: string) => string | null) | null, work: null as ((command: HomeCommand) => string | null) | null, lines: [] as { text: string; at: number }[], shown: 0, on: true, mood: 'away' as Mood, doing: '', at: 0, unanswered: 0, talking: false, thinking: false, speaking: false, offer: null as DayMode | null, lost: false, muted: false, turn: 0, turns: [] as FriendTurn[] });
+  const now = useRef({ own: null as ((text: string) => string | null) | null, work: null as ((command: HomeCommand) => string | null) | null, lines: [] as { text: string; at: number }[], shown: 0, on: true, mood: 'away' as Mood, doing: '', at: 0, unanswered: 0, talking: false, thinking: false, speaking: false, offer: null as DayMode | null, lost: false, muted: false, met: false, turn: 0, turns: [] as FriendTurn[] });
 
   // On every time the app opens, unless the user turned the voice off in Settings.
   useEffect(() => { repo.voiceOn().then((yes) => { if (yes) return; const s = now.current; s.on = s.speaking = false; s.turn++; setOn(false); hush(); }, () => {}); }, [repo]);
+
+  useEffect(overMusic, []);
+  const song = useRef<string | null>(null); // what is known about the music that is on
 
   const [words, setWords] = useState(''); // what is being said right now
   const act = useRef({ heard: (_: string) => {}, trouble: () => {} });
@@ -47,8 +50,9 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
 
   // Asks the coach. null: danger was found, and the safety page takes over.
   const ask = async (text: string) => {
-    const s = now.current, facts = [...(user ? (await repo.getFacts(today())).facts : []), `Right now, in front of the camera: ${s.doing}. Your answer is spoken aloud, so keep it under 25 words.`];
-    s.turns = [...s.turns, { role: 'user' as const, text: withoutContacts(text, user?.name).slice(0, LIMITS.chat.messageMaxChars) }].slice(-LIMITS.chat.history + 1);
+    const s = now.current, facts = [...(user ? (await repo.getFacts(today())).facts : []), `Right now, in front of the camera: ${s.doing}. Your answer is spoken aloud, so keep it under 25 words.`, ...(song.current ? [song.current] : [])];
+    const mine: FriendTurn = { role: 'user', text: withoutContacts(text, user?.name).slice(0, LIMITS.chat.messageMaxChars) };
+    s.turns = [...s.turns, mine].slice(-LIMITS.chat.history + 1);
     while (s.turns[0].role !== 'user') s.turns.shift();
     try {
       const got = await askFriend(s.turns, facts, user?.persona ?? null);
@@ -56,7 +60,7 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
       if (replyProblem(got.text, facts)) throw new Error('The answer broke a rule.');
       s.turns = [...s.turns, { role: 'assistant', text: got.text }];
       return got;
-    } catch (e) { s.turns = []; throw e; }
+    } catch (e) { s.turns = s.turns.filter((t) => t !== mine); throw e; } // only this question is dropped, not the whole conversation
   };
 
   // With an offer on the screen there are no jokes, so there is time to decide. The answer may be spoken or tapped.
@@ -74,6 +78,9 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
         if (own(text)) return go();
         s.unanswered = 0; s.at = Date.now();
         if (wantsQuiet(text)) { if (!working) return stopTalking('bye'); hearNothing(); return tell('Okay, my ears are off. I will keep counting.', { asked: text, then: go }); }
+        // Water, social apps and music between two sets.
+        const between = onAsk?.(text) ?? null;
+        if (between !== null) return between ? tell(between, { asked: text, then: go }) : go(); // empty: it was done, and needs no words
         if (s.work) {
           const command = homeCommand(text), special = command === 'hurt' ? null : s.own?.(text) ?? null;
           if (special !== null) return special ? tell(special, { asked: text, then: go }) : go();
@@ -132,6 +139,9 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
   }, [tellOne]);
 
   return {
+    // Nobody is talking right now, the buddy included.
+    calm: useCallback(() => { const s = now.current; return !s.speaking && !s.thinking && Date.now() - s.at > 1200; }, []),
+    own, clip: ear.clip, playing: useCallback((fact: string | null) => { song.current = fact; }, []),
     on, said, talking, thinking, words, canTalk: COACH_URL !== null, tell, tellOne,
     // What is going on in front of the camera.
     see: useCallback((mood: Mood, doing: string) => {
@@ -143,13 +153,13 @@ export function useBuddy(onUrgent: (symptom: SymptomId | null) => void, onStart:
     turn: useCallback((next: boolean) => { const s = now.current; s.on = next; setOn(next); if (next) { if (!s.work) tellOne('hello'); } else { s.turn++; s.speaking = false; hush(); setWaiting(false); } }, [tellOne]),
     talk: useCallback(async () => {
       const s = now.current;
-      s.talking = true; s.lost = s.muted = false; s.unanswered = 0; s.turns = []; setTalking(true);
+      s.talking = true; s.lost = s.muted = false; s.unanswered = 0; setTalking(true); // the conversation goes on where it was when the microphone went off
       // From now on it is Sarvam's voice, already for the first question.
       try { setVoiceOwner({ workout: null, language: await repo.coachLanguage() }); } catch (e) { console.warn('The language is not known', e); }
       const allowed = await hearAll(null);
       if (!s.talking) return;
-      if (allowed) tellOne('ask'); else { stopTalking(); setSaid({ text: 'The microphone is turned off for this app. You can allow it in your settings.', by: 'app' }); }
-    }, [tellOne, hearAll, stopTalking, repo]),
+      if (allowed) { if (s.met) tell('I am listening again. Let us carry on.'); else { s.met = true; tellOne('ask'); } } else { stopTalking(); setSaid({ text: 'The microphone is turned off for this app. You can allow it in your settings.', by: 'app' }); }
+    }, [tell, tellOne, hearAll, stopTalking, repo]),
     stopTalking,
     // A guided workout: the microphone stays on until it ends. onCommand gives back what to say.
     // own: words with a meaning in this workout only. listen: the user has agreed to the microphone.
