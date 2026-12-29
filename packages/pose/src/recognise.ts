@@ -84,7 +84,7 @@ type Seen = { t: number; xy: Float32Array; ok: Uint8Array };
 export const SURE = { share: 0.85, looks: 4, hold: 1 }, MAYBE = { share: 0.6, looks: 3 };
 export class Recogniser {
   kind: Kind | null = null;      // what the user is doing now, once it is clear; null means "not sure"
-  maybe: Kind | null = null;     // an early guess, often in the first rep. Only to show, marked as a guess: never act on it
+  maybe: Kind | null = null;     // an early guess, often in the first rep. Shown marked as a guess. A set that was counted under it is saved under it
   private past: Seen[] = [];
   private looked = -Infinity;
   private sure = -Infinity;

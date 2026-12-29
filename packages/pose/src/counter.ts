@@ -12,8 +12,9 @@ type Body = (j: Joint, side: 0 | 1) => Point;
 // floor: below this the body is in the middle of a rep, also at the very start. A sit-up begins lying down and counts at the top.
 // high: without the feet in view, the height of the shoulders in the picture is used instead.
 // both: only works while both sides are seen.
+// one: what is measured instead while only one side is seen, such as from the side, where the body hides the other arm.
 // join: how two sides become one number. busy: the arm that moves more, for exercises done with one arm.
-type Rule = { needs: Joint[]; value: (at: Body, side: 0 | 1, trunk: number) => number; join: 'mean' | 'min' | 'max' | 'busy'; least: number; full: number; lying?: boolean; overhead?: boolean; standing?: boolean; cue?: string; floor?: number; both?: boolean; high?: boolean };
+type Rule = { needs: Joint[]; value: (at: Body, side: 0 | 1, trunk: number) => number; join: 'mean' | 'min' | 'max' | 'busy'; least: number; full: number; lying?: boolean; overhead?: boolean; standing?: boolean; cue?: string; floor?: number; both?: boolean; high?: boolean; one?: { needs: Joint[]; value: Rule['value']; least: number } };
 const drop = (from: Joint, to: Joint) => (at: Body, s: 0 | 1, trunk: number) => ((at(to, s).y - at(from, s).y) / trunk) * 60;
 const rise = (from: Joint, to: Joint) => (at: Body, s: 0 | 1, trunk: number) => -drop(from, to)(at, s, trunk);
 const apart = (a: Joint, b: Joint) => (at: Body, s: 0 | 1, trunk: number) => (Math.hypot(at(a, s).x - at(b, s).x, at(a, s).y - at(b, s).y) / trunk) * 60;
@@ -22,6 +23,11 @@ const near = (a: Joint, b: Joint) => (at: Body, s: 0 | 1, trunk: number) => -apa
 const stride = (at: Body, _: 0 | 1, trunk: number) => {
   const hip = mid(at('hip', 0), at('hip', 1)), top = mid(at('shoulder', 0), at('shoulder', 1)), x = top.x - hip.x, y = top.y - hip.y, l = at('knee', 0), r = at('knee', 1);
   return (((r.x - l.x) * x + (r.y - l.y) * y) / (Math.hypot(x, y) || 1) / trunk) * 60;
+};
+// How far a joint is from the hip in the direction of the shoulder.
+const along = (j: Joint) => (at: Body, s: 0 | 1, trunk: number) => {
+  const hip = at('hip', s), top = at('shoulder', s), p = at(j, s), x = top.x - hip.x, y = top.y - hip.y;
+  return (((p.x - hip.x) * x + (p.y - hip.y) * y) / (Math.hypot(x, y) || 1) / trunk) * 60;
 };
 // Between the two hands. Also seen on machines, where the elbows stay at one height.
 const spread = (at: Body, _: 0 | 1, trunk: number) => (Math.hypot(at('wrist', 0).x - at('wrist', 1).x, at('wrist', 0).y - at('wrist', 1).y) / trunk) * 60;
@@ -45,7 +51,7 @@ export const RULES: Record<CountId, Rule> = {
   raise: plain(ARMS, drop('shoulder', 'elbow'), 'max', 10, { full: 17, standing: true, cue: 'Lift your arms higher' }),
   jack: plain(ARMS, drop('shoulder', 'elbow'), 'max', 20, { standing: true }),
   // Chosen on 3D animations only. Not yet checked on real people, so the app asks if the number is right.
-  legPress: plain(['hip', 'ankle'], apart('hip', 'ankle'), 'max', 14),
+  legPress: plain(['hip', 'ankle'], apart('hip', 'ankle'), 'max', 14, { one: { needs: ['shoulder', 'hip', 'knee', 'ankle'], value: (at, s, trunk) => apart('shoulder', 'knee')(at, s, trunk) + apart('hip', 'ankle')(at, s, trunk) * 0.6, least: 10 } }),
   legCurl: plain(['shoulder', 'hip', 'knee', 'ankle'], (at, s) => angle(at('hip', s), at('knee', s), at('ankle', s)), 'mean', 22),
   legExtension: plain(LEGS, drop('shoulder', 'ankle'), 'mean', 14),
   chestPress: plain(ARMS, drop('shoulder', 'elbow'), 'mean', 10),
@@ -56,18 +62,18 @@ export const RULES: Record<CountId, Rule> = {
   bridge: plain(LEGS, rise('hip', 'ankle'), 'mean', 12),
   calf: plain(['shoulder', 'hip', 'knee', 'toe'], (at, s, trunk) => -(drop('shoulder', 'toe')(at, s, trunk) + drop('hip', 'toe')(at, s, trunk) + drop('knee', 'toe')(at, s, trunk)) / 3, 'mean', 5),
   pullup: plain(ARMS, rise('shoulder', 'elbow'), 'mean', 12),
-  dip: plain(ARMS, drop('shoulder', 'elbow'), 'mean', 10),
+  dip: plain([...ARMS, 'wrist'], (at, s, trunk) => drop('shoulder', 'wrist')(at, s, trunk) + apart('shoulder', 'elbow')(at, s, trunk) * 0.6, 'mean', 10),
   pushdown: plain(HANDS, rise('shoulder', 'wrist'), 'mean', 12),
-  rearFly: plain([...ARMS, 'wrist'], (at, s, trunk) => drop('shoulder', 'elbow')(at, s, trunk) - spread(at, s, trunk) / 4, 'mean', 10, { both: true }),
+  rearFly: plain([...ARMS, 'wrist'], (at, s, trunk) => apart('shoulder', 'wrist')(at, s, trunk) * 0.6 - spread(at, s, trunk) / 2, 'mean', 7, { both: true, one: { needs: HANDS, value: (at, s, trunk) => apart('hip', 'wrist')(at, s, trunk) + rise('shoulder', 'wrist')(at, s, trunk) * 0.6, least: 10 } }),
   frontRaise: plain(HANDS, drop('shoulder', 'wrist'), 'mean', 16),
-  fly: plain([...ARMS, 'wrist'], (at, s, trunk) => rise('shoulder', 'elbow')(at, s, trunk) - spread(at, s, trunk) / 4, 'mean', 10, { both: true }),
+  fly: plain([...ARMS, 'wrist'], (at, s, trunk) => rise('shoulder', 'wrist')(at, s, trunk) + apart('hip', 'elbow')(at, s, trunk) * 0.6, 'mean', 10, { both: true, one: { needs: [...ARMS, 'wrist'], value: (at, s, trunk) => rise('shoulder', 'wrist')(at, s, trunk) + apart('shoulder', 'elbow')(at, s, trunk) * 0.6 + apart('shoulder', 'wrist')(at, s, trunk) / 2, least: 7 } }),
   twist: plain(['shoulder', 'elbow', 'wrist', 'hip'], rise('elbow', 'wrist'), 'mean', 8),
-  climber: plain(['shoulder', 'hip', 'knee'], stride, 'mean', 16, { both: true }), // left and right together are one
+  climber: plain(['shoulder', 'hip', 'knee'], stride, 'mean', 16, { both: true, one: { needs: ['shoulder', 'hip', 'knee'], value: apart('shoulder', 'knee'), least: 13 } }), // left and right together are one, and so is one leg going forward and back
   // Chosen on movements made from the app's own exercise steps. No real person did them yet.
   deadBug: plain(['shoulder', 'wrist', 'hip', 'knee'], near('knee', 'wrist'), 'mean', 22),
-  snowAngel: plain(HANDS, near('hip', 'wrist'), 'mean', 22),
+  snowAngel: plain(HANDS, (at, s, trunk) => drop('shoulder', 'wrist')(at, s, trunk) * 0.6 - along('wrist')(at, s, trunk), 'min', 13),
   kneeLift: plain(['shoulder', 'hip', 'knee'], drop('hip', 'knee'), 'min', 8),
-  pullApart: plain(HANDS, (at, s, trunk) => -spread(at, s, trunk), 'mean', 14, { both: true }),
+  pullApart: plain(HANDS, (at, s, trunk) => -spread(at, s, trunk), 'mean', 14, { both: true, one: { needs: HANDS, value: (at, s, trunk) => apart('hip', 'wrist')(at, s, trunk) * 0.6 - apart('shoulder', 'wrist')(at, s, trunk), least: 7 } }),
   deskPushup: plain(HANDS, drop('shoulder', 'wrist'), 'mean', 14),
   chairSquat: { ...plain(LEGS, rise('shoulder', 'ankle'), 'mean', 14), high: true }, // starts and ends on the chair
 };
@@ -90,8 +96,9 @@ const WINDOW = 4, DOWN = 0.45, UP = 0.6, GAP = 0.5; // seconds, two shares of th
 export const PART_NAMES: Record<Joint, string> = { shoulder: 'shoulders', elbow: 'elbows', wrist: 'hands', hip: 'hips', knee: 'knees', ankle: 'feet', toe: 'toes' };
 
 export class RepCounter {
-  private readonly rule: Rule;
+  private rule: Rule;
   private trunk = 0;
+  private other: number | null = null; // since when the other way of measuring fits better
   private value: number[] | null = null; // left, right, and both joined
   private past: { t: number; v: number[] }[] = [];
   private down = false;
@@ -103,12 +110,16 @@ export class RepCounter {
   private good: number | null = null;
   private feet = true; // counting with the feet in view
 
-  constructor(id: CountId) { this.rule = RULES[id]; }
+  private readonly pair: Rule;
+  private readonly alone: Rule | null;
+  constructor(id: CountId) { this.rule = this.pair = RULES[id]; const { one } = this.pair; this.alone = one ? { ...this.pair, both: false, needs: one.needs, value: one.value, least: one.least, full: one.least } : null; }
 
   // landmarks is null when nobody is in view. t is in seconds; aspect is width / height.
   update(landmarks: readonly Landmark[] | null, aspect: number, t: number): Reading {
-    const dt = this.last === null ? 0 : Math.max(0, t - this.last), rule = this.rule;
+    const dt = this.last === null ? 0 : Math.max(0, t - this.last);
     this.last = t;
+    if (this.alone && landmarks) this.choose(landmarks, t);
+    const rule = this.rule;
     const message = this.problem(landmarks, aspect);
     if (message || !landmarks) {
       if (this.good === null || t - this.good > LOST_AFTER) { this.value = null; this.past = []; this.down = false; this.top = null; }
@@ -150,6 +161,14 @@ export class RepCounter {
     return { ready: true, message: null, progress: Math.min(1, Math.max(0, 1 - share)), events, guessed: !full };
   }
 
+  // One side or two. Changes only after half a second, so a flickering arm does not start the measuring again.
+  private choose(landmarks: readonly Landmark[], t: number) {
+    const two = this.pair.needs.every((j) => JOINTS[j].every((i) => this.follows(j, landmarks[i]))), want = two ? this.pair : this.alone!;
+    if (want === this.rule) { this.other = null; return; }
+    this.other ??= t;
+    if (t - this.other < 0.5 && this.value) return;
+    this.rule = want; this.other = null; this.value = null; this.past = []; this.down = false; this.top = null;
+  }
   private leave(t: number) { this.top = t; this.lowest = [...this.value!]; }
   private sees(p: Landmark) { return p.visibility >= MIN_VISIBILITY && p.x > -0.03 && p.x < 1.03 && p.y > -0.03 && p.y < 1.03; }
   // Below the edge of the picture. The body tracker still says about where it is, which is good enough for hips and arms.
