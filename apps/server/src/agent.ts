@@ -1,11 +1,12 @@
 // The buddy as an agent: the AI leads the conversation and does things only through these tools. Nothing it does here is final:
 // the app checks each result against the user's own answers before anything is saved. Danger is also caught by fixed rules, outside the AI.
 import { EXERCISES } from '@coachmate/exercises';
-import { AI_ACTIONS, isNote, joinMemory, NOTES, PERSONAS, readMemory, REMEMBER, type ActionId, type Done, type Persona } from '@coachmate/rules';
+import { AI_ACTIONS, isNote, joinMemory, keepWishes, NOTES, PERSONAS, readMemory, REMEMBER, type ActionId, type Done, type Persona } from '@coachmate/rules';
 import { APICallError, generateText, stepCountIs, tool, type LanguageModel, type LanguageModelUsage, type ModelMessage } from 'ai';
 import { z } from 'zod';
 import { again, CutOff } from './ai.ts';
 import { SARVAM } from './config.ts';
+import { honest } from './honest.ts';
 import { rightTongue, tongueOf } from './language.ts';
 import { NoKeyError, type Ask, type CoachModel } from './model.ts';
 import { facts, reminder, RULES, theirs } from './prompt.ts';
@@ -15,6 +16,7 @@ import type { Spend } from './usage.ts';
 type Turn = Done & { action: ActionId; urgent: boolean };
 const OFFERS = AI_ACTIONS.filter((a) => a !== 'none') as [ActionId, ...ActionId[]];
 
+const IDS = EXERCISES.map((e) => e.id) as [string, ...string[]];
 const unasked = (a: Ask) => a.facts.some((f) => f.includes('until the user has answered the health question'));
 // How to open depends only on what is known, so the agent is told which of the two it is.
 const opening = (a: Ask) => { const name = a.facts.find((f) => f.startsWith('Name: '))?.slice(6).replace(/\.$/, ''); return name ? `You already know them: this is ${name}. Greet them by name, pick up one real thing from the facts, and do not introduce yourself or ask who they are.` : 'You have not met them yet. Say in one short line that you are their gym buddy, and ask what to call them.'; };
@@ -28,7 +30,7 @@ function toolsFor(a: Ask, did: Turn, make?: SessionMaker, spend?: Spend) {
     }),
     show_button: tool({
       description: `Shows one button under your reply, which the user may tap. today: go to today's workout. camera: open the camera and start training now, with no plan. lazy: a voice-guided 10-minute home workout. busy: 3 minutes at a desk. tired: a light stretch or a rest day, for someone tired or unwell. plan: what is coming up in their calendar. progress: what they have done.${a.options ? ' health: the health question.' : ''}`,
-      inputSchema: z.object({ button: z.enum(OFFERS) }), execute: async ({ button }) => { did.action = button; return { shown: true }; },
+      inputSchema: z.object({ button: z.enum(OFFERS) }), execute: async ({ button }) => { did.action = button; return { shown: true, note: 'Nothing has opened or started. Only the user can do that, with a tap. Never say that you are opening or starting it.' }; },
     }),
   };
   const { options } = a;
@@ -53,19 +55,24 @@ function toolsFor(a: Ask, did: Turn, make?: SessionMaker, spend?: Spend) {
     }),
     make_workout: tool({
       description: 'Makes one or more new workouts for the user, or a changed version of one you made, and puts them in their calendar. Use it whenever they ask for a workout, a split or a plan, or want theirs harder, easier, shorter or different. Call it also when the health question is still open. Not for a question about training.',
-      inputSchema: z.object({ days: z.number().describe('On how many days. 1, unless they clearly ask for several days, a split or a week'), minutes: z.number().describe('How many minutes they said, such as 7, 12 or 60 for an hour. Any time is fine. When they only change a workout, its minutes from before. 0 if they never named a time'), warm_up: z.enum(['skip', 'wanted', 'not_said']).describe('skip: they do not want a warm-up'), request: z.string().describe('What they want, complete and in English: muscles, place, day, how hard, and what to change') }),
-      execute: async ({ days, minutes: named, warm_up, request }) => {
+      inputSchema: z.object({ days: z.number().describe('On how many days. 1, unless they clearly ask for several days, a split or a week'), minutes: z.number().describe('How many minutes they said, such as 7, 12 or 60 for an hour. Any time is fine. When they only change a workout, its minutes from before. 0 if they never named a time'), warm_up: z.enum(['skip', 'wanted', 'not_said']).describe('skip: they do not want a warm-up'), request: z.string().describe('What they want, complete and in English: muscles, place, day, how hard, and what to change'),
+        exercises: z.array(z.object({ id: z.enum(IDS), sets: z.number().optional().describe('Only if they said it for this one'), reps: z.number().optional().describe('Reps, or seconds for a hold. Only if they said it for this one') })).optional().describe('Every exercise they named themselves, in their order. Leave it out if they named none, and never add your own ideas. Nothing they do not want'),
+        only: z.boolean().optional().describe('true: they listed the exercises and want just those, such as "squats and push-ups". false: they want them as part of a bigger workout, such as "a leg day with lunges"'),
+        sets: z.number().optional().describe('Sets for every exercise, only if they said a number'), reps: z.number().optional().describe('Reps for every exercise, only if they said a number'), place: z.enum(['gym', 'home']).optional().describe('Only if they said where') }),
+      execute: async ({ days, minutes: named, warm_up, request, exercises, only, sets, reps, place }) => {
         const minutes = named > 0 ? Math.round(named) : 0, warmUp = warm_up === 'not_said' ? undefined : warm_up === 'wanted';
         if (unasked(a)) { did.action = 'health'; return { made: false, why: 'They have to answer one short health question first. It is shown under your reply. Tell them in a few words that you need that first, then you build it.' }; }
         const hurt = new Set(did.memory?.sore ?? []), safe = (ids: string[]) => ids.filter((id) => !EXERCISES.find((e) => e.id === id)?.avoidFor.some((x) => hurt.has(x)));
         const allowed = { gym: safe(options.gym), home: safe(options.home) };
         if (!make || (!allowed.gym.length && !allowed.home.length)) return { made: false, why: 'Training is not possible for them right now.' };
+        const count = (n: number | undefined) => (n && n > 0 ? Math.round(n) : 0), wishes = { exercises: (exercises ?? []).map((e) => ({ id: e.id, sets: count(e.sets), amount: count(e.reps) })), only: !!only, sets: count(sets), reps: count(reps), place: place ?? null };
+        const must = [wishes.exercises.length > 0 && `${only ? 'only these exercises' : 'with these exercises'}: ${wishes.exercises.map((e) => e.id).join(', ')}`, wishes.sets > 0 && `${wishes.sets} sets of each`, wishes.reps > 0 && `${wishes.reps} reps`, place && `at ${place === 'gym' ? 'the gym' : 'home'}`];
         try {
-          const { sessions: all } = await make({ ...a, options: allowed, messages: [...a.messages.slice(0, -1), { role: 'user', text: `${request} (${[days > 1 ? `${Math.round(days)} days` : 'one workout only', minutes > 0 && `${minutes} minutes`, warmUp === false && 'no warm-up'].filter(Boolean).join(', ')})` }] }, spend);
-          const sessions = all.slice(0, Math.max(1, Math.round(days))).map((s) => ({ ...s, ...(minutes > 0 && { minutes, fit: true }), ...(warmUp !== undefined && { warmUp }) }));
+          const { sessions: all } = await make({ ...a, options: allowed, messages: [...a.messages.slice(0, -1), { role: 'user', text: `${request} (${[days > 1 ? `${Math.round(days)} days` : 'one workout only', minutes > 0 && `${minutes} minutes`, warmUp === false && 'no warm-up', ...must].filter(Boolean).join(', ')})` }] }, spend);
+          const { sessions, missing } = keepWishes(all.slice(0, Math.max(1, Math.round(days))).map((s) => ({ ...s, ...(minutes > 0 && { minutes, fit: true }), ...(warmUp !== undefined && { warmUp }) })), wishes, allowed);
           if (!sessions.length) return { made: false, why: 'Nothing suitable was found.' };
           did.sessions = sessions; did.action = 'none';
-          return { made: sessions.map((s) => ({ title: s.title, day: s.inDays === 0 ? 'today' : s.inDays === 1 ? 'tomorrow' : `in ${s.inDays} days`, place: s.place, exercises: s.exercises.length })), note: 'They can already see it. Say in one short line that it is ready, or why it suits them. Do not describe it or say how long it takes, and do not mention the app, details or a button.' };
+          return { made: sessions.map((s) => ({ title: s.title, day: s.inDays === 0 ? 'today' : s.inDays === 1 ? 'tomorrow' : `in ${s.inDays} days`, place: s.place, exercises: s.exercises.length })), ...(missing.length > 0 && { left_out: `${missing.join(', ')}: not possible for them there, because of the place, what they have, or something that hurts. Say so in a few words.` }), note: 'They can already see it. Say in one short line that it is ready, or why it suits them. Do not describe it or say how long it takes, and do not mention the app, details or a button.' };
         } catch (e) { console.warn(`No workout: ${e instanceof Error ? e.name : 'unknown'}`); return { made: false, why: 'It did not work this time. Ask them to try again in a moment.' }; }
       },
     }),
@@ -106,19 +113,22 @@ export function aiModel(model: LanguageModel, make?: SessionMaker): CoachModel {
       let did: Turn = { action: 'none', urgent: false };
       // What was done is kept if only the words are missing, so a workout is never made twice.
       let tries = 0;
-      const text = await again(async (temperature) => {
+      const words = await again(async (temperature) => {
         tries++;
         if (did.sessions) return talk(a, [...messages, { role: 'user', content: `[App note] The workout is made and shown: ${did.sessions.map((x) => x.title).join(', ')}. Tell them in one short sentence. ${reminder(a)}` }], did, spend, temperature, false);
         if (tries === 3 && did.memory) return talk(a, messages, did, spend, temperature, false); // it did its work twice and only the words are missing
         did = { action: 'none', urgent: false };
         return talk(a, messages, did, spend, temperature);
       });
+      // On the camera page the camera really is on.
+      const { text, claimed } = a.options && !did.urgent ? honest(words) : { text: words, claimed: false };
+      if (claimed && did.action === 'none' && !did.sessions) did.action = unasked(a) ? 'health' : 'camera';
       // Talking about the health question without showing it would leave the user stuck.
       if (did.action === 'none' && !did.sessions && a.options && unasked(a) && /health question/i.test(text)) did.action = 'health';
       if (did.urgent || rightTongue(text, tongue)) return { ...did, reply: did.sessions ? untimed(text, did.sessions[0].fit ? did.sessions[0].minutes : undefined) : text };
       // It slipped into another language. Said again on its own: beside the earlier messages, the model often falls back into their language.
       const asked = a.messages[last].text, second = await talk(a, [{ role: 'user', content: `${isNote(asked) ? '' : `The user said: "${asked}"\n`}Your draft was: "${text}"\nThe draft is in the wrong language. Say the same thing again. ${reminder(a)}` }], did, spend, undefined, false).catch(() => null);
-      return { ...did, reply: second && rightTongue(second, tongue) ? second : text };
+      return { ...did, reply: second && rightTongue(second, tongue) ? (a.options ? honest(second).text : second) : text };
     },
   };
 }

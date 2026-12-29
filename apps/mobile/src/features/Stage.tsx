@@ -57,6 +57,15 @@ function Screen({ first, buddy, home, sheet, rest, cover, player, onMusic, film,
     if (home) { if (buddy.hears || home.mayHear) home.onHear(!buddy.hears); else setAsking(true); } else if (buddy.talking) buddy.stopTalking(); else setAsking(true);
   };
   const status = !front ? 'Camera off' : gym?.filming || film ? 'Recording. Stays on this device' : 'Camera on, not recording';
+  const weight = gym?.weight && (
+    <View style={[s.weight, gym.scan && s.low]}>
+      <Frost radius={28} />
+      <Icon plain icon={Minus} label="Less weight" onPress={gym.weight.less} />
+      <Words kind="strong" style={s.kg}>{gym.weight.text}</Words>
+      <Icon plain icon={Plus} label="More weight" onPress={gym.weight.more} />
+      {gym.weight.read && <Pill title="Read it" onPress={gym.weight.read} />}
+    </View>
+  );
   return (
     <View style={s.stage}>
       {gym?.scan ? <WeightCamera active={front && !sheet && !cover} facing={facing} onReady={() => {}} onRead={gym.scan.onRead} onProblem={gym.scan.onStop} /> : <PoseView active={front && !cover} facing={facing} film={gym?.film ?? film} {...camera} />}
@@ -73,17 +82,9 @@ function Screen({ first, buddy, home, sheet, rest, cover, player, onMusic, film,
           <Words kind="title" color={STAGE.ink} live style={ready ? s.ask : s.name}>{small}</Words>
           {!ready && <Number text={big} long={big.length > 3} />}
           {!ready && <Words kind="title" color={STAGE.ink}>{unit}</Words>}
-          {home?.note && <Words kind="strong" color={STAGE.ink} live style={s.mid}>{home.note}</Words>}
+          {home?.note && !gym?.scan && <Words kind="strong" color={STAGE.ink} live style={s.mid}>{home.note}</Words>}
         </View>
-        {gym?.weight && (
-          <View style={s.weight}>
-            <Frost radius={28} />
-            <Icon plain icon={Minus} label="Less weight" onPress={gym.weight.less} />
-            <Words kind="strong" style={s.kg}>{gym.weight.text}</Words>
-            <Icon plain icon={Plus} label="More weight" onPress={gym.weight.more} />
-            {gym.weight.read && <Pill title="Read it" onPress={gym.weight.read} />}
-          </View>
-        )}
+        {!gym?.scan && weight}
       </View>
       {home && <View style={{ position: 'absolute', top: inset.top + 68, right: 12 }}><HowTo key={home.exerciseId} exerciseId={home.exerciseId} size={84} onPress={home.onHow} /></View>}
 
@@ -106,10 +107,12 @@ function Screen({ first, buddy, home, sheet, rest, cover, player, onMusic, film,
             </View>
           </View>
         )}
-        {home?.tip && !said?.asked && <Words kind="note" color={STAGE.ink} style={s.mid}>{home.tip}</Words>}
+        {home?.tip && !gym?.scan && !said?.asked && <Words kind="note" color={STAGE.ink} style={s.mid}>{home.tip}</Words>}
         {first && !home && ready && !sets.length && !said?.asked && <Words kind="note" color={STAGE.soft} style={s.mid}>For adults. Stop if you feel pain or unwell. No picture leaves this device. Make sure nobody else is in view.</Words>}
 
         {rest}
+        {gym?.scan && home?.note && <Words kind="strong" color={STAGE.ink} live style={s.mid}>{home.note}</Words>}
+        {gym?.scan && weight /* the middle is for the number on the dumbbell */}
         {sets.length > 0 && (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.strip} contentContainerStyle={s.sets} accessibilityLabel="Sets so far">
             {sets.map((x, i) => <Animated.View key={i} entering={FadeIn.duration(300)} style={s.set}><Words kind="note" color={c.dim}>{KIND_NAMES[x.kind]}</Words><Words kind="strong">{x.held ? `${x.amount} s` : String(x.amount)}</Words></Animated.View>).reverse()}
@@ -179,7 +182,7 @@ const s = StyleSheet.create({
   name: { marginTop: 6 }, ask: { fontSize: 32, lineHeight: 38, letterSpacing: -0.8, textAlign: 'center', marginTop: 20 },
   number: { fontSize: 136, lineHeight: 136, letterSpacing: -7, fontWeight: '700', fontVariant: ['tabular-nums'] }, long: { fontSize: 84, lineHeight: 96, letterSpacing: -3 },
   mid: { textAlign: 'center', alignSelf: 'center', maxWidth: 420 },
-  weight: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 28 }, kg: { minWidth: 72, textAlign: 'center' },
+  weight: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 4, borderRadius: 28 }, low: { alignSelf: 'center' }, kg: { minWidth: 72, textAlign: 'center' },
   bottom: { position: 'absolute', bottom: 0, alignSelf: 'center', width: '100%', maxWidth: 552, paddingHorizontal: 16, gap: 12, pointerEvents: 'box-none' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, justifyContent: 'center' },
   dock: { flexDirection: 'row', alignItems: 'center', gap: 4, padding: 10, borderRadius: 34 }, push: { flex: 1 },

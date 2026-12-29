@@ -4,6 +4,7 @@ import { joinMemory, NOTES, readMemory } from '@coachmate/rules';
 import { aiModel } from '../src/agent.ts';
 import { sarvam } from '../src/ai.ts';
 import { answer } from '../src/coach.ts';
+import { honest } from '../src/honest.ts';
 import { sessionMaker, type SessionMaker } from '../src/session.ts';
 
 type Call = [name: string, input: object];
@@ -67,4 +68,22 @@ test('a finished workout is kept when the model only adds blank space until it i
   const text = `${JSON.stringify({ days: 1, sessions: [push] }).slice(0, -1)}${' \n'.repeat(50)}`;
   const model = sarvam('test', (async () => { calls++; return new Response(JSON.stringify({ id: '1', object: 'chat.completion', created: 1, model: 'x', choices: [{ index: 0, finish_reason: 'length', message: { role: 'assistant', content: text } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }), { headers: { 'Content-Type': 'application/json' } }); }) as typeof fetch)('x');
   assert.deepEqual(await sessionMaker(model)({ style: 'friendly', facts: [], options, messages: [{ role: 'user', text: 'push' }] }), { sessions: [push] }); assert.equal(calls, 1);
+});
+test('what the user named is kept, also when the workout maker forgets it, and an impossible one is told', async () => {
+  const texts: string[] = [], make: SessionMaker = async (a) => { texts.push(a.messages.at(-1)!.text); return { sessions: [{ ...push, place: 'home' }] }; };
+  const both = { gym: ['push-up', 'reverse-lunge', 'plank'], home: ['push-up', 'reverse-lunge', 'plank'] };
+  const { model, sent } = agent([[['make_workout', { days: 1, minutes: 0, warm_up: 'not_said', request: 'lunges and plank and leg press', exercises: [{ id: 'reverse-lunge', sets: 4 }, { id: 'plank', reps: 45 }, { id: 'leg-press' }], only: true, reps: 12 }]], 'Done.'], make);
+  const { body } = await answer(wire('lunges 4 sets of 12, plank 45 seconds, leg press', [], { options: both }), model), [s] = (body as { sessions: { exercises: { id: string; sets: number; amount: number }[] }[] }).sessions;
+  assert.deepEqual(s.exercises.map((e) => [e.id, e.sets, e.amount]), [['reverse-lunge', 4, 12], ['plank', 3, 45]]);
+  assert.match(texts[0], /only these exercises: reverse-lunge, plank, leg-press, 12 reps/); assert.match(JSON.stringify(sent[1].messages), /Leg press: not possible/);
+});
+test('the buddy never says that it opens the camera: the sentence goes, and the button is there', async () => {
+  const said = async (steps: Parameters<typeof agent>[0], more?: object, facts: string[] = []) => { const { body } = await answer(wire('ok go', facts, more), agent(steps).model); const { reply, action } = body as { reply: string; action: string }; return [reply, action]; };
+  assert.deepEqual(await said([[['show_button', { button: 'camera' }]], "Let's go! I'm opening the camera right now."]), ["Let's go!", 'camera']);
+  assert.deepEqual(await said([[['just_talk', {}]], 'Say less, opening the camera now!']), ['Ready?', 'camera'], 'the button comes, also when it forgot it');
+  assert.deepEqual(await said([[['just_talk', {}]], 'Want me to open the camera and start counting with you?']), ['Ready?', 'camera']);
+  assert.deepEqual(await said([[['just_talk', {}]], 'I\u2019m opening the camera.']), ['Ready?', 'camera']);
+  assert.deepEqual(await said([[['just_talk', {}]], "I'm opening the camera."], undefined, ['Only easy mobility for now, until the user has answered the health question in the app.']), ['Ready?', 'health']);
+  for (const text of ['The camera counts your reps.', 'Keep your phone still so the camera sees you.', 'I can count with the camera. You start it.', "Let's start with squats.", 'Open the camera when you are ready.']) assert.deepEqual(honest(text), { text, claimed: false });
+  assert.equal(honest('Chalo! Main camera khol raha hoon.').text, 'Chalo!');
 });

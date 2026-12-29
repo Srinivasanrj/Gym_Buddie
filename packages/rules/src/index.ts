@@ -25,3 +25,5 @@ export * from './rest.ts';
 export * from './music.ts';
 export * from './playlist.ts';
 export * from './asked.ts';
+export * from './led.ts';
+export * from './wishes.ts';
