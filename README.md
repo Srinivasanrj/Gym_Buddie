@@ -166,6 +166,7 @@ Nothing is kept from a set in which someone else was seen. Clips are deleted aft
 
 - **Best rep:** the fullest movement of the set, and among equally full ones, the one closest to the pace of the set. It is no judgement about form or safety
 - **Best workout:** most new records, then most weight moved (weight × reps), then most reps. A first workout has no records
+- **Best clips:** a reel of nothing but clips, from one workout or from all of the last day: the best clip of each exercise, at most 6. The best one opens it and is shown again in slow motion. Clips are recorded in every kind of workout (`useFilm.tsx`), and this reel is in `apps/mobile/src/platform/BestStudio.web.tsx`
 - Workouts stopped for pain or a warning sign never become a reel. Exercises without a clip show the app's own drawing
 - The rules are in `packages/rules/src/reel.ts`, the reel in `apps/mobile/src/platform/ReelStudio.web.tsx`
 

@@ -5,20 +5,22 @@ import { pipeline } from 'node:stream/promises';
 import { isLanguage, isPersona, type Persona, URGENT_UNSURE, urgentInText, urgentReply, withoutContacts } from '@coachmate/rules';
 import { createUIMessageStream, pipeUIMessageStreamToResponse } from 'ai';
 import { WebSocketServer, type WebSocket } from 'ws';
+import type { Mixer } from './mixer.ts';
 import type { Writer } from './ai.ts';
 import { answer, caption, failed, plan, summary } from './coach.ts';
 import { SARVAM } from './config.ts';
 import { fileType, isStep, wavSeconds, type Extras } from './extras.ts';
 import type { ReelVoice } from './reelvoice.ts';
+import type { SongFinder } from './songs.ts';
 import type { CoachModel, PlanModel } from './model.ts';
 import { rupees, workoutId, type Entry, type Spend } from './usage.ts';
 import type { Speaker } from './voice.ts';
 
-export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; extras?: Extras; reel?: ReelVoice; writer?: Writer; listen?: (app: WebSocket, spend: Spend) => void };
+export type Parts = { coach?: CoachModel; planner?: PlanModel; voice?: Speaker; extras?: Extras; reel?: ReelVoice; songs?: SongFinder; writer?: Writer; mixer?: Mixer; listen?: (app: WebSocket, spend: Spend) => void };
 export type Options = { origins: string[]; perPerson: number; perDay: number; ipHeader?: string; now?: () => number; log?: (entry: Entry) => void };
-const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200, MAX_NOTE = 1_000_000, MAX_PLAN = 6_000_000, NOTE_SECONDS = 30, DUB_MAX = 300;
+const WINDOW = 10 * 60_000, DAY = 24 * 60 * 60_000, MAX_BYTES = 64_000, SPOKEN_MAX = 600, VOICE_TIMES = 15, WAITING = 200, MAX_NOTE = 1_000_000, MAX_LINE = 3_000_000, MAX_PLAN = 6_000_000, NOTE_SECONDS = 30, SONG_SECONDS = 12, SONGS_A_DAY = 300, DUB_MAX = 300;
 type Dub = { sound: Uint8Array | null; failed: boolean };
-const PATHS = ['/chat', '/plan', '/summary', '/speak', '/steps', '/note', '/import', '/caption', '/dub'], VOICE = ['/speak', '/steps', '/note'];
+const PATHS = ['/chat', '/plan', '/summary', '/speak', '/steps', '/note', '/import', '/caption', '/dub', '/song'], VOICE = ['/speak', '/steps', '/note', '/song'];
 
 async function readBytes(req: IncomingMessage, max: number): Promise<Buffer<ArrayBuffer>> {
   const parts: Buffer[] = [];
@@ -32,13 +34,13 @@ const complain = (e: unknown) => console.error(e instanceof Error ? `${e.name}: 
 const readJson = async (req: IncomingMessage): Promise<unknown> => JSON.parse((await readBytes(req, MAX_BYTES)).toString('utf8'));
 
 // Keeps nothing a person wrote or said: it is answered and forgotten. Request counts are held in memory, and amounts used are logged.
-export function coachServer({ coach, planner, voice, extras, reel, writer, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
-  let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0, pages = 0, dubs = 0;
+export function coachServer({ coach, planner, voice, extras, reel, songs, writer, mixer, listen }: Parts, { origins, perPerson, perDay, ipHeader, now = Date.now, log }: Options) {
+  let seen = new Map<string, number>(), windowStart = now(), dayStart = now(), today = 0, characters = 0, seconds = 0, pages = 0, dubs = 0, lookups = 0;
   const lines = new Map<string, { text: string; workout: string; language?: string; persona?: Persona }>(); // waiting to be spoken, for the few moments until the app asks for the sound
   const dubbed = new Map<string, Dub>(); // finished sounds, until the app has fetched them
   const roll = () => {
     if (now() - windowStart > WINDOW) { seen = new Map(); windowStart = now(); }
-    if (now() - dayStart > DAY) { today = characters = seconds = pages = dubs = 0; dayStart = now(); }
+    if (now() - dayStart > DAY) { today = characters = seconds = pages = dubs = lookups = 0; dayStart = now(); }
   };
   // Speech is many small requests, so it has its own, larger allowance and a limit on what it may cost in a day.
   const allowed = (who: string, kind: 'words' | 'voice' = 'words') => {
@@ -74,7 +76,9 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
         if (ready) { head().end(ready); return; }
         const sound = await voice.speak(line.text, spender(line.workout), line.language, line.persona);
         head();
-        await pipeline(Readable.fromWeb(sound as import('node:stream/web').ReadableStream), res);
+        const live = Readable.fromWeb(sound as import('node:stream/web').ReadableStream);
+        live.on('error', () => {}); // when the listener has already left, a late error would stop the whole server
+        try { await pipeline(live, res); } finally { live.destroy(); }
       } catch (e) {
         console.error(e instanceof Error ? `${e.name}: ${e.message.slice(0, 200)}` : 'Unknown speech error');
         if (!res.headersSent) send(502, { error: 'unavailable' }); else res.destroy();
@@ -92,6 +96,22 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
       res.writeHead(200, { 'Content-Type': 'audio/wav' }).end(d.sound); return;
     }
 
+    // Other sounds of this computer go down while the buddy talks. Only for a page on this same computer.
+    if (req.method === 'POST' && (req.url === '/quieter' || req.url === '/quieter/say')) {
+      if (!mixer || !/^(?:::1|(?:::ffff:)?127\.\d+\.\d+\.\d+)$/.test(req.socket.remoteAddress ?? '')) return send(404, { error: 'not_found' });
+      try {
+        if (req.url === '/quieter/say') {
+          const file = await readBytes(req, MAX_LINE), length = wavSeconds(file, 24_000);
+          if (length === null || length > 60) return send(400, { error: 'bad_request' });
+          await mixer.say(file); return send(200, { ok: true });
+        }
+        const { to, inside } = (await readJson(req) ?? {}) as { to?: unknown; inside?: unknown };
+        if (to === 'down') return send(200, { outside: await mixer.down(req.socket.remotePort ?? 0, inside === true) });
+        if (to !== 'up' && to !== 'hush') return send(400, { error: 'bad_request' });
+        await mixer[to](); return send(200, { ok: true });
+      } catch (e) { complain(e); return send(503, { error: 'unavailable' }); }
+    }
+
     if (req.method !== 'POST' || !PATHS.includes(req.url!)) return send(404, { error: 'not_found' });
     if (!allowed(who, VOICE.includes(req.url!) ? 'voice' : 'words')) return send(429, { error: 'busy' });
     if (req.url === '/note' || req.url === '/import') {
@@ -107,6 +127,17 @@ export function coachServer({ coach, planner, voice, extras, reel, writer, liste
         const text = await extras.note(file, spend);
         return send(200, { text, symptom: urgentInText(text) });
       } catch (e) { const { status, body } = failed(e); return send(status, body); }
+    }
+    // Which song is on. The sound is passed on once, and not kept here.
+    if (req.url === '/song') {
+      let file: Buffer<ArrayBuffer>;
+      try { file = await readBytes(req, MAX_NOTE); } catch { return send(400, { error: 'bad_request' }); }
+      const length = wavSeconds(file);
+      if (length === null || length < 3 || length > SONG_SECONDS) return send(400, { error: 'bad_request' });
+      if (!songs) return send(503, { error: 'no_key' });
+      if (lookups >= SONGS_A_DAY) return send(429, { error: 'busy' });
+      lookups++;
+      try { return send(200, { song: await songs(file) }); } catch (e) { complain(e); return send(502, { error: 'unavailable' }); }
     }
     let input: unknown;
     try { input = await readJson(req); } catch { return send(400, { error: 'bad_request' }); }

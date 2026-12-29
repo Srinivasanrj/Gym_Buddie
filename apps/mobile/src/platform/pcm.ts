@@ -9,7 +9,7 @@ export function usePcm(onSound: (sound: ArrayBuffer) => void): Pcm {
   const { stream } = useAudioStream({ sampleRate: 16000, channels: 1, encoding: 'int16', onBuffer: (b) => { if (on.current) onSound(toSpeech(new Int16Array(b.data), b.sampleRate, b.channels)); } });
   const start = useCallback(async () => {
     if (!(await requestRecordingPermissionsAsync()).granted) return false;
-    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+    await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true, interruptionMode: 'duckOthers' });
     on.current = true;
     await stream.start();
     return true;

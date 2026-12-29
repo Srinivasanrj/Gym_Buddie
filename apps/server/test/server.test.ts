@@ -11,6 +11,8 @@ import { aiModel } from '../src/agent.ts';
 import { planModel, sarvam } from '../src/ai.ts';
 import { answer, plan, readAsk, summary } from '../src/coach.ts';
 import { NoKeyError, type Ask, type CoachModel } from '../src/model.ts';
+import type { Mixer } from '../src/mixer.ts';
+import { toWav } from '../../mobile/src/platform/wav.ts';
 import { coachServer, type Parts } from '../src/server.ts';
 import { report, rupees, workoutId, type Entry, type Used } from '../src/usage.ts';
 import { listen, speaker } from '../src/voice.ts';
@@ -170,6 +172,36 @@ test('speech: fixed phrases are bought once, other lines every time, and each ad
 });
 
 // A stand-in for Sarvam's live speech service.
+test('other sounds of this computer go down while the buddy talks, by themselves', async () => {
+  const did: unknown[] = [], mixer: Mixer = { down: async (port, inside) => { did.push(['down', port > 0, inside]); return !inside; }, up: async () => { did.push('up'); }, hush: async () => { did.push('hush'); }, say: async (wav) => { did.push(wav.length); }, close: () => {} };
+  const go = (url: string, body: string | Uint8Array<ArrayBuffer>, path = '/quieter', origin = 'http://localhost:8091') => fetch(url + path, { method: 'POST', headers: { Origin: origin }, body });
+  await running({ mixer }, async (url) => {
+    assert.deepEqual(await (await go(url, '{"to":"down"}')).json(), { outside: true }); assert.deepEqual(await (await go(url, '{"to":"down","inside":true}')).json(), { outside: false });
+    for (let i = 0; i < 9; i++) assert.equal((await go(url, '{"to":"up"}')).status, 200, 'a workout has many lines, so there is no limit');
+    assert.equal((await go(url, '{"to":"hush"}')).status, 200);
+    assert.equal((await go(url, toWav([new ArrayBuffer(4800)], 24_000), '/quieter/say')).status, 200); assert.equal((await go(url, 'no sound', '/quieter/say')).status, 400);
+    for (const bad of ['{"to":"close"}', '{}', 'x']) assert.ok((await go(url, bad)).status >= 400);
+    assert.equal((await go(url, '{"to":"down"}', '/quieter', 'https://other.example')).status, 403);
+    assert.deepEqual(did, [['down', true, false], ['down', true, true], ...Array(9).fill('up'), 'hush', 4844]);
+  });
+  await running({}, async (url) => { assert.equal((await go(url, '{"to":"down"}')).status, 404); });
+});
+
+// The buddy is interrupted before its sound came, and the speech service gives up later. That once stopped the whole server.
+test('speech: a listener who left early does not stop the server', async () => {
+  let asked = () => {}, give = (_: ReadableStream<Uint8Array>) => {}, late: ReadableStreamDefaultController<Uint8Array>, cancelled = false;
+  const wanted = new Promise<void>((r) => { asked = r; }), sound = new Promise<ReadableStream<Uint8Array>>((r) => { give = r; }), pause = () => new Promise((r) => setTimeout(r, 100));
+  await running({ voice: { stored: async () => null, speak: () => { asked(); return sound; } } }, async (url) => {
+    const { id } = await (await fetch(`${url}/speak`, { method: 'POST', body: JSON.stringify({ text: 'One more.' }) })).json() as { id: string };
+    const leave = new AbortController(), heard = fetch(`${url}/audio/${id}.mp3`, { signal: leave.signal }).catch(() => null);
+    await wanted; leave.abort(); await heard; await pause();
+    give(new ReadableStream({ start: (c) => { late = c; }, cancel: () => { cancelled = true; } })); await pause();
+    try { late.error(new DOMException('too late', 'TimeoutError')); } catch { /* already cancelled */ }
+    await pause();
+    assert.equal((await fetch(`${url}/health`)).status, 200); assert.ok(cancelled, 'nobody listens, so the rest is not fetched');
+  });
+});
+
 async function ears(answer: (socket: WebSocket, m: { event: string; audio?: string }) => void, run: (url: string, seen: { path: string; key: unknown }[]) => Promise<void>) {
   const seen: { path: string; key: unknown }[] = [], up = new WebSocketServer({ port: 0, host: '127.0.0.1' });
   await new Promise((r) => up.once('listening', r));

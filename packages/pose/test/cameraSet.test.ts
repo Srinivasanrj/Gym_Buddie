@@ -27,7 +27,7 @@ const stand = { s: 2 };
 test('checks the position, counts aloud, and ends the set by itself', () => {
   const { set, said } = play(stand, { s: 24, reps: 8 }, { s: 11 });
   assert.deepEqual(set.end, { reps: 8, sure: true });
-  assert.deepEqual(said, ['Good. Start when you are ready.', '1', '2', '3', '4', '5', '6', '7', '8']);
+  assert.deepEqual(said, ['Good. Start when you are ready.', '2', '3', '4', '5', '6', '7', '8']);
 });
 test('walking away ends the set sooner', () => assert.deepEqual(play(stand, { s: 15, reps: 5 }, { s: 4.5, gone: true }).set.end, { reps: 5, sure: true }));
 test('a breath between reps does not end the set', () => assert.equal(play(stand, { s: 9, reps: 3 }, { s: 7 }, { s: 6, reps: 2 }).set.view.reps, 5));

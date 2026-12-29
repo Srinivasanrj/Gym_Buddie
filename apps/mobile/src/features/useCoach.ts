@@ -1,6 +1,6 @@
 import { useChat } from '@ai-sdk/react';
 import { LIMITS } from '@coachmate/config';
-import { ACTIONS, ADULTS_ONLY, HEALTH_NOTE, isAiAction, learnedReply, learnFrom, moodInText, NOTES, personaInText, PICKED, readMemory, replyProblem, savedLine, withoutContacts, SYMPTOMS, type Done, type Memory, type Persona, urgentInText, urgentReply, URGENT_UNSURE, type ActionId, type SymptomId } from '@coachmate/rules';
+import { ACTIONS, ADULTS_ONLY, HEALTH_NOTE, isAiAction, learnedReply, learnFrom, moodInText, NOTES, personaInText, PICKED, planAsked, readMemory, replyProblem, savedLine, withoutContacts, SYMPTOMS, type Done, type Memory, type Persona, urgentInText, urgentReply, URGENT_UNSURE, type ActionId, type SymptomId } from '@coachmate/rules';
 import { DefaultChatTransport, type UIMessage } from 'ai';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -107,7 +107,11 @@ export function useCoach() {
   // Without the AI, only plain sentences about the user are understood.
   const byRules = async (text: string): Promise<Told | null> => {
     const learned = learnFrom(text);
-    if (!learned) return null;
+    if (!learned) {
+      // A workout can also be made without the AI.
+      const draft = planAsked(text) ? await repo.draftFor(text, messages.length) : null, workouts = draft ? await repo.addCustom([draft], today()) : [];
+      return workouts.length ? { ...coach('Your workout is ready. Tap Start, and I lead you through it by voice.'), workouts } : null;
+    }
     await repo.learn(learned, today()); await reload();
     const r = learnedReply(learned, !user.screened);
     return coach(r.text, r.action === 'none' ? null : r.action);

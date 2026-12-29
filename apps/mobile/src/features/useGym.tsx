@@ -61,7 +61,7 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
     const log: SetLog = { setNo: setNumber, weightKg: e!.usesWeight ? w : null, reps, repsLeft: null, countedBy: by };
     if (by === 'camera' && run) {
       log.seen = { weightBy: mine?.by ?? null, confidence: mine?.confidence ?? null, countSure: sure, repSeconds: run.cam.repSeconds, faults: run.form?.faults ?? [] };
-      run.film?.keep({ sessionId: s.id, itemId: item.id, setNo: setNumber }, run.cam.marks).catch((x) => console.warn('No clip for this set', x));
+      run.film?.keep({ sessionId: s.id, itemId: item.id, setNo: setNumber, exerciseId: item.exerciseId }, run.cam.marks).catch((x) => console.warn('No clip for this set', x));
     }
     try {
       // Said first, so the closing line of the workout comes after it.

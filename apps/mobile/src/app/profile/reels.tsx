@@ -4,7 +4,7 @@ import { useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Back } from '../../features/Back';
 import { useLoad } from '../../features/useLoad';
-import { canShare, deleteVideo, getReels, saveVideo, shareVideo, type SavedReel } from '../../platform/clips';
+import { canShare, deleteVideo, getAllClips, getReels, saveVideo, shareVideo, type SavedReel } from '../../platform/clips';
 import { useUser } from '../../state';
 import { Button, Card, Screen, T } from '../../ui/components';
 import { showDay } from '../../ui/format';
@@ -13,7 +13,7 @@ const fileName = (r: SavedReel) => `${app.name} ${r.title}`.toLowerCase().replac
 
 export default function Reels() {
   const { repo } = useUser(), router = useRouter(), [version, setVersion] = useState(0), [removing, setRemoving] = useState<SavedReel | null>(null), [problem, setProblem] = useState<string | null>(null);
-  const { data, error } = useLoad(useCallback(async () => ({ version, best: await repo.getBestWorkout(), list: await getReels() }), [repo, version]));
+  const { data, error } = useLoad(useCallback(async () => ({ version, best: await repo.getBestWorkout(), list: await getReels(), clips: (await repo.getClipWorkouts((await getAllClips()).map((c) => c.sessionId))).length }), [repo, version]));
   const act = (work: () => Promise<unknown>) => { setProblem(null); work().then(() => setVersion((v) => v + 1), (e) => { console.error(e); setProblem('That did not work. Try again.'); }); };
   return (
     <Screen footer={<Back />} sheet={removing && (
@@ -26,6 +26,13 @@ export default function Reels() {
     )}>
       <T size="title">Reels</T>
       {(error ?? problem) && <T live bold>{error ?? problem}</T>}
+      {data && data.clips > 0 && (
+        <Card tone="lilac">
+          <T size="heading">Your best clips</T>
+          <T>One reel with only the best clip of each exercise, from every workout of the last day.</T>
+          <Button kind="dark" title="See my best clips" onPress={() => router.push('/reel/best')} />
+        </Card>
+      )}
       {data?.best && (
         <Card tone="lime">
           <T size="heading">Your best workout</T>

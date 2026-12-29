@@ -674,6 +674,27 @@ test('a workout made by the AI takes the place of the plan that day, and new ans
   assert.deepEqual((await repo.getChat()).at(-1)!.workouts, [better]);
   await repo.removeCustom(better); assert.equal((await repo.getMade([better])).length, 0);
 });
+test('a home workout the buddy made is led by voice, and one that never began can be started again', async () => {
+  const { repo } = await setup(), draft = (await repo.draftFor('plan a 10 minute workout for me', 0))!, [id] = await repo.addCustom([draft], MON);
+  const made = (await repo.getMade([id]))[0];
+  assert.deepEqual([made.title, made.place, made.kind], ['10 Minute Full Body', 'home', 'plan']);
+  const first = await repo.startSession(id, MON);
+  assert.equal((await repo.getSession(first))!.kind, 'lazy');
+  await repo.endSession(first, 'ended_early');
+  assert.deepEqual((await repo.getMade([id])).map((w) => [w.kind, w.status]), [['plan', 'planned']]);
+  const again = await repo.startSession(id, MON), [item] = (await repo.getSession(again))!.items;
+  await repo.logSet(again, item, { setNo: 1, weightKg: null, reps: item.repMin, repsLeft: null }, null); await repo.endSession(again, 'ended_early');
+  assert.deepEqual((await repo.getMade([id])).map((w) => [w.kind, w.status, w.title]), [['lazy', 'partial', '10 Minute Full Body']]);
+  const [gym] = await repo.addCustom([{ title: 'Gym Day', inDays: 1, place: 'gym', minutes: 45, exercises: [{ id: 'chest-press', sets: 3, amount: 12, rest: 60 }] }], MON);
+  assert.equal((await repo.getSession(await repo.startSession(gym)))!.kind, 'plan', 'in the gym the camera counts');
+});
+test('clips of any finished workout may go into the best clips, but never after pain', async () => {
+  const { repo } = await setup(), day = MON, id = await repo.saveLiveSet(null, { exerciseId: 'bicep-curl', reps: 10, rest: null, gaps: [2], faults: [] }, day);
+  assert.deepEqual((await repo.getClipWorkouts([id, id, 'nothing'])).map((w) => [w.session.id, w.session.items.at(-1)!.logs.length, w.records]), [[id, 1, []]]);
+  const [home] = await repo.addCustom([(await repo.draftFor('plan a workout for me', 0))!], day), s = await repo.startSession(home, day), item = (await repo.getSession(s))!.items[0];
+  await repo.logSet(s, item, { setNo: 1, weightKg: null, reps: 5, repsLeft: null }, null); assert.equal((await repo.getClipWorkouts([s])).length, 0, 'not finished');
+  await repo.reportSafety('pain', s, item.id); await repo.endSession(s, 'ended_early'); assert.equal((await repo.getClipWorkouts([s])).length, 0, 'pain');
+});
 test('the calendar shows what was done each day, also in a camera session', async () => {
   const { repo, clock } = await setup(), day = toDay(new Date(clock.t));
   await repo.ensurePlans(day);
@@ -705,4 +726,32 @@ test('the name and the reason are remembered after a new chat, and only the chat
   const u = (await repo.getUser())!, { facts } = await repo.getFacts(MON);
   assert.equal(u.name, 'Sam'); assert.equal((await repo.getMaking(MON)).facts[0], 'Name: Sam.');
   assert.match(facts.join(), /own words: .*look good at a wedding/); assert.doesNotMatch(facts.join(), /Sam|example\.com/);
+});
+
+test('rest after 10 reps is on until the user turns it off', async () => {
+  const { repo } = await setup();
+  assert.equal(await repo.autoRest(), true);
+  await repo.setAutoRest(false); assert.equal(await repo.autoRest(), false);
+  await repo.setAutoRest(true); assert.equal(await repo.autoRest(), true);
+});
+
+test('the user’s own apps are kept, changed and removed, and the most used comes first', async () => {
+  const { repo } = await setup(), app = { id: 'sharechat.com', name: 'Sharechat', url: 'https://sharechat.com', connected: false, uses: 0 };
+  const before = (await repo.socialApps()).length;
+  await repo.saveSocialApp(app); await repo.saveSocialApp({ ...app, connected: true, uses: 2 });
+  assert.equal((await repo.socialApps()).length, before + 1); assert.deepEqual((await repo.socialApps())[0], { ...app, connected: true, uses: 2 });
+  await repo.removeSocialApp(app.id); assert.equal((await repo.socialApps()).length, before);
+  assert.equal(await repo.musicCheck(), true); await repo.setMusicCheck(false); assert.equal(await repo.musicCheck(), false);
+});
+
+test('sound is sent to name a song only after a yes', async () => {
+  const { repo } = await setup();
+  assert.equal(await repo.nameSongs(), null); await repo.setNameSongs(true); assert.equal(await repo.nameSongs(), true); await repo.setNameSongs(false); assert.equal(await repo.nameSongs(), false);
+});
+
+test('playlists are kept and removed, and voice control is off until the user turns it on', async () => {
+  const { repo } = await setup(), a = { id: 'PLa', name: 'Gym mix' };
+  assert.deepEqual(await repo.playlists(), []); await repo.savePlaylist(a); await repo.savePlaylist(a); assert.deepEqual(await repo.playlists(), [a]);
+  await repo.removePlaylist('PLa'); assert.deepEqual(await repo.playlists(), []);
+  assert.equal(await repo.musicVoice(), false); await repo.setMusicVoice(true); assert.equal(await repo.musicVoice(), true);
 });

@@ -21,3 +21,7 @@ export * from './buddy.ts';
 export * from './homeTalk.ts';
 export * from './sentences.ts';
 export * from './learn.ts';
+export * from './rest.ts';
+export * from './music.ts';
+export * from './playlist.ts';
+export * from './asked.ts';

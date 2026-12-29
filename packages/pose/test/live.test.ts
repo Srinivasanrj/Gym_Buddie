@@ -44,7 +44,25 @@ test('two reps are not a set, and nobody in view still ends one', () => {
   const gone = new LiveSession(); play(gone, 'curl', reps(7), 0);
   assert.equal(sets(gone.tick(21 + LIVE.quiet + 1)).length, 1);
 });
+test('a set remembers when each rep was, and how full, for the reel', () => {
+  const s = new LiveSession(); play(s, 'curl', reps(8), 0, 12); const { marks, amount } = s.sets[0];
+  assert.equal(marks.length, amount); assert.ok(marks.every((m, i) => m.size >= 1 && m.seconds > 1 && m.seconds < 4 && Math.abs(m.at - (i * 3 + 2)) < 1.2), JSON.stringify(marks));
+});
 test('Done closes a set at once', () => { const s = new LiveSession(); play(s, 'curl', reps(7), 0); assert.equal(sets(s.finish())[0].amount, 7); assert.deepEqual(s.finish(), []); });
 test('effort comes only from slowing down', () => {
   assert.equal(slowdown([2, 2]), null); assert.equal(effort([2, 2, 2, 2, 2]), 'easy'); assert.equal(effort([2, 2, 2, 2.4, 2.6]), 'working'); assert.equal(effort([2, 2, 2, 3, 3.4]), 'limit');
+});
+test('with rest after 10, the set closes itself at 10 and the rest begins', () => {
+  const s = new LiveSession(); s.restAfter(10, 4);
+  const got = sets(play(s, 'curl', reps(10), 0, 3));
+  assert.deepEqual(got.map((x) => x.amount), [10]); assert.equal(s.view.state, 'rest');
+});
+test('a long wait for the next rep is noticed once in a wait, before the set is over', () => {
+  const s = new LiveSession(); s.restAfter(10, 4);
+  const all = play(s, 'curl', reps(6, 2), 0, 12), at = (type: string) => all.findIndex((e) => e.type === type);
+  assert.equal(all.filter((e) => e.type === 'hold').length, 1); assert.ok(at('hold') < at('set'));
+  const steady = new LiveSession(); steady.restAfter(10, 4);
+  assert.equal(play(steady, 'curl', reps(8, 3), 0).some((e) => e.type === 'hold'), false);
+  const off = new LiveSession();
+  assert.equal(play(off, 'curl', reps(6, 2), 0, 12).some((e) => e.type === 'hold'), false);
 });

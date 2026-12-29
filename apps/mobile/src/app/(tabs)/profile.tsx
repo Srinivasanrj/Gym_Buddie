@@ -50,6 +50,11 @@ export default function You() {
             <View style={s.left}><Pill kind="main" title="A doctor has cleared me" onPress={() => setAsking(true)} /></View>
           </View>
         )}
+        <View style={[s.glass, { gap: 10 }]}>
+          <Words kind="title">Rest and focus</Words>
+          <Words>Connect the apps you use most, so they are ready in your rest. They stay closed while you train.</Words>
+          <View style={s.left}><Pill kind="main" title="Connect my apps" onPress={() => router.push('/profile/rest')} /></View>
+        </View>
         <View style={s.glass}>
           <Words kind="title">What I go by</Words>
           <Words kind="note" color={c.dim}>Just tell me in the chat when something changes, or tap to correct it.</Words>

@@ -2,7 +2,7 @@
 import { coordinate, type AppEvent, type Decision, type Message } from '@coachmate/agents';
 import { LIMITS } from '@coachmate/config';
 import { exercise, type BodyArea, type Equipment } from '@coachmate/exercises';
-import { addDays, withoutContacts, bestSet, bestWorkout, slotsFor, withChoices, available, buildWeek, customWorkout, optionsFor, type CustomDraft, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, fromDay, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId, isLanguage, type Language, SCREENING, type Learned, type ScreeningAnswers, isPersona, type Persona } from '@coachmate/rules';
+import { byUse, FIRST_APPS, type Playlist, type SocialApp, addDays, withoutContacts, bestSet, bestWorkout, slotsFor, withChoices, available, buildWeek, customWorkout, optionsFor, planDraft, type CustomDraft, canSnooze, deskTime, isTime, usualTime, CAUSES, coachFacts, FOCUS_NAMES, fromDay, metricOk, moveOffer, PROGRESS_WEEKS, toDay, showWeight, weekday, weeklyBests, WEEKDAYS, hardDay, lightenSets, lighterWeight, likelyCause, moveTo, itemDone, nextStep, onStop, outcome, quickWorkout, RULES_VERSION, screen, suggestWeight, SYMPTOMS, trainingAllowed, weekStart, type CheckInAnswer, type DaySet, type FactInput, type MetricId, type Offer, type RoutineCheck, type Start, type Usual, type Day, type DayMode, type FreeDay, type PastSession, type PastSet, type PlanInput, type PlannedWorkout, type ScreeningResult, type SessionItem, type StopReason, type SymptomId, isLanguage, type Language, SCREENING, type Learned, type ScreeningAnswers, isPersona, type Persona } from '@coachmate/rules';
 import { migrate, TABLES } from './schema.ts';
 import type { FormFault } from '@coachmate/pose';
 import type { LiveRow, Answer, Answers, ChatMessage, CheckIn, DayState, DoneExercise, DoneSession, Db, EndReason, Item, Metric, Param, PastWorkout, Photo, Pose, PlanChange, PlanExercise, ReelFacts, Session, SetLog, Theme, User, Workout } from './types.ts';
@@ -213,6 +213,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     await db.run('UPDATE sessions SET lightened = 1, updated_at = ? WHERE id = ?', [now(), sessionId]);
   }
 
+  const setKind = (id: string, kind: Workout['kind']) => db.run('UPDATE planned_workouts SET kind = ?, updated_at = ? WHERE id = ?', [kind, now(), id]);
   async function begin(workoutId: string): Promise<string> {
     const user = await getUser();
     if (!user || trainingAllowed(user.screening, user.urgent !== null) === 'locked') throw new Error('Training is paused until you have been medically checked.');
@@ -220,6 +221,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     if (open) return open;
     const [w] = await workouts('id = ?', [workoutId]);
     if (!w) throw new Error('That workout is no longer in your plan.');
+    // One the buddy made for home is led by voice, like the short home workout.
+    if (w.title && w.place === 'home' && w.kind === 'plan') await setKind(workoutId, 'lazy');
     const id = uuid();
     await insert('sessions', { id, planned_workout_id: workoutId, started_at: now() });
     await emit({ type: 'workout.started', sessionId: id });
@@ -239,7 +242,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     await emit({ type: 'workout.ended', sessionId, reason });
     await db.run('UPDATE planned_workouts SET status = ?, updated_at = ? WHERE id = ?', [result === 'nothing' ? 'planned' : result, now(), s.workoutId]);
     // A quick workout that never really began should not wait around as something left undone.
-    if (result === 'nothing' && (await workouts('id = ?', [s.workoutId]))[0]?.kind !== 'plan') await removeWorkout(s.workoutId);
+    // One the buddy made stays, so it can be started again.
+    if (result === 'nothing' && s.kind !== 'plan') { if (s.title) await setKind(s.workoutId, 'plan'); else await removeWorkout(s.workoutId); }
   }
 
   async function stopItem(sessionId: string, itemId: string, status: Exclude<SessionItem['status'], 'pending'>) {
@@ -324,6 +328,26 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     voiceOn: async () => await setting<boolean>('voice_off') !== true,
     setVoice: (on: boolean) => change(() => putSetting('voice_off', on ? null : true)),
 
+    // Without a plan: whether the rest starts by itself after 10 reps.
+    autoRest: async () => await setting<boolean>('rest_off') !== true,
+    setAutoRest: (on: boolean) => change(() => putSetting('rest_off', on ? null : true)),
+    // The apps the user wants in a rest. Only names and addresses are kept here, never a password.
+    socialApps: async (): Promise<SocialApp[]> => byUse(await setting<SocialApp[]>('social_apps') ?? FIRST_APPS),
+    saveSocialApp: (app: SocialApp) => change(async () => { const all = await setting<SocialApp[]>('social_apps') ?? FIRST_APPS; await putSetting('social_apps', all.some((a) => a.id === app.id) ? all.map((a) => (a.id === app.id ? app : a)) : [...all, app]); }),
+    removeSocialApp: (id: string) => change(async () => putSetting('social_apps', (await setting<SocialApp[]>('social_apps') ?? FIRST_APPS).filter((a) => a.id !== id))),
+    // Whether the buddy looks by itself if music is on.
+    musicCheck: async () => await setting<boolean>('music_off') !== true,
+    // The user's YouTube playlists: only names and links, no login.
+    playlists: async (): Promise<Playlist[]> => await setting<Playlist[]>('playlists') ?? [],
+    savePlaylist: (list: Playlist) => change(async () => putSetting('playlists', [...(await setting<Playlist[]>('playlists') ?? []).filter((l) => l.id !== list.id), list])),
+    removePlaylist: (id: string) => change(async () => putSetting('playlists', (await setting<Playlist[]>('playlists') ?? []).filter((l) => l.id !== id))),
+    musicVoice: async () => await setting<boolean>('music_voice') === true,
+    setMusicVoice: (on: boolean) => change(() => putSetting('music_voice', on || null)),
+    // Whether a few seconds of music may be sent to find its name. null: not answered yet.
+    nameSongs: () => setting<boolean>('name_songs'),
+    setNameSongs: (on: boolean) => change(() => putSetting('name_songs', on)),
+    setMusicCheck: (on: boolean) => change(() => putSetting('music_off', on ? null : true)),
+
     // The buddy's first questions. done: never asked again.
     setPersona: (p: Persona) => change(() => putSetting('persona', p)),
     // Whether replies in the chat are read aloud. null: the user has not chosen yet.
@@ -342,6 +366,16 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     clipsOn: () => setting<boolean>('clips_on'),
     setClips: (on: boolean) => change(() => putSetting('clips_on', on)),
     getReel: async (id: string): Promise<ReelFacts | null> => (await reels()).find((r) => r.id === id) ?? null,
+    // The workouts whose clips may be shown: finished, and without pain or a warning sign.
+    getClipWorkouts: async (ids: readonly string[]): Promise<{ session: Session; records: string[] }[]> => {
+      const all = await reels(), out: { session: Session; records: string[] }[] = [];
+      for (const id of new Set(ids)) {
+        const s = await getSession(id);
+        if (!s || s.endedAt === null || SYMPTOMS.some((x) => x.id === s.endReason) || s.items.some((i) => i.status === 'pain' || i.status === 'unsafe')) continue;
+        out.push({ session: s, records: all.find((r) => r.id === id)?.sets.filter((x) => x.record).map((x) => `${x.itemId}-${x.setNo}`) ?? [] });
+      }
+      return out;
+    },
     getBestWorkout: async (): Promise<ReelFacts | null> => { const all = await reels(), best = bestWorkout(all); return all.find((r) => r.id === best?.id) ?? null; },
     // The language exercise steps are shown in. null: English.
     stepLanguage: () => setting<string>('step_language'),
@@ -623,6 +657,8 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
       }
       return ids;
     }),
+    // A workout for what the user said, made without the AI.
+    draftFor: async (text: string, turn: number): Promise<CustomDraft | null> => { const user = await getUser(); return user && planDraft(text, planInput(user), turn); },
     removeCustom: (id: string) => change(async () => { if ((await workouts(`id = ? AND title IS NOT NULL AND status = 'planned'`, [id])).length) await removeWorkout(id); }),
     getMade: async (ids: readonly string[]) => (ids.length ? workouts(`id IN (${ids.map(() => '?').join(',')})`, [...ids]) : []),
     // Every session with a set, or stopped for safety, from one day to another, newest first.

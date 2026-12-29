@@ -57,7 +57,7 @@ export function makeFilm(): Film | null {
     const rep = whole[best], n = mine.findIndex((p) => rep.at - rep.seconds >= p.from && rep.at <= p.to), part = mine[n];
     const from = Math.max(0, rep.at - rep.seconds - before - part.from), to = Math.min(part.to - part.from, rep.at + after - part.from);
     const cut = await trim(videos[n], from, to);
-    await put({ ...of, ...cut, id: `${of.itemId}-${of.setNo}`, kind: 'clip', at: Date.now(), rep: reps.indexOf(rep) + 1, reps: reps.length, took: Math.round(rep.seconds * 10) / 10,
+    await put({ ...of, ...cut, id: `${of.itemId}-${of.setNo}`, kind: 'clip', at: Date.now(), rep: reps.indexOf(rep) + 1, reps: reps.length, took: Math.round(rep.seconds * 10) / 10, size: rep.size,
       poses: seen.map((p) => ({ ...p, t: p.t - part.from - from })).filter((p) => p.t >= -0.2 && p.t <= to - from + 0.2) });
   }
   return film;
@@ -101,6 +101,7 @@ const all = (): Promise<(Clip | SavedReel)[]> => (hasClips ? store<(Clip | Saved
 const clips = async () => (await all()).filter((v): v is Clip => v.kind === 'clip');
 
 export const getClips = async (sessionId: string) => (await saving, await clips()).filter((c) => c.sessionId === sessionId && !clipIsOld(c.at, Date.now()));
+export const getAllClips = async () => (await saving, await clips()).filter((c) => !clipIsOld(c.at, Date.now()));
 export const getReels = async () => (await all()).filter((v): v is SavedReel => v.kind === 'reel').sort((a, b) => b.at - a.at);
 export const saveReel = async (id: string, title: string, video: Blob) => { await put({ id, kind: 'reel', at: Date.now(), title, video }); };
 export const deleteVideo = async (id: string) => { await store('readwrite', (s) => { s.delete(id); }); };

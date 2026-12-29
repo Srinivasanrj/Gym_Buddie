@@ -5,7 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { askServer, COACH_URL } from '../../ai';
 import { useLoad } from '../../features/useLoad';
-import { hasClips } from '../../platform/clips';
+import { getClips, hasClips } from '../../platform/clips';
 import { LiveReport } from '../../features/LiveReport';
 import { WorkoutNote } from '../../features/WorkoutNote';
 import { useUser } from '../../state';
@@ -17,7 +17,7 @@ const NOTES = { pending: 'Not started', skipped: 'Skipped', pain: 'Stopped becau
 export default function Summary() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { repo, user } = useUser(), router = useRouter();
-  const { data, error } = useLoad(useCallback(async () => ({ session: await repo.getSession(id), reel: hasClips && await repo.getReel(id) !== null, live: await repo.getLiveReport(id) }), [repo, id]));
+  const { data, error } = useLoad(useCallback(async () => ({ session: await repo.getSession(id), reel: hasClips && await repo.getReel(id) !== null, live: await repo.getLiveReport(id), clips: (await repo.getClipWorkouts([id])).length ? (await getClips(id)).length : 0 }), [repo, id]));
   const s = data?.session;
   const symptom = SYMPTOMS.find((x) => x.id === s?.endReason)?.id as SymptomId | undefined;
   const pain = s?.items.some((i) => i.status === 'pain') ?? false;
@@ -59,6 +59,13 @@ export default function Summary() {
       )}
       {note && !symptom && !pain && <Card><T live>{note}</T><T size="small" dim>AI reply</T></Card>}
       {s && s.endedAt !== null && !symptom && <WorkoutNote sessionId={id} onSheet={setSheet} />}
+      {!!data?.clips && (
+        <Card tone="lilac">
+          <T size="heading">Your best clips</T>
+          <T>A reel with only the best moments of this workout. Nothing else is in it.</T>
+          <Button kind="dark" title="See my best clips" onPress={() => router.push({ pathname: '/reel/best', params: { id } })} />
+        </Card>
+      )}
       {data?.reel && (
         <Card tone="lilac">
           <T size="heading">Make a reel</T>

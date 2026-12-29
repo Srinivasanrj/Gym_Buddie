@@ -1,5 +1,14 @@
-import { isAiAction, SYMPTOMS, type ActionId, type SymptomId } from '@coachmate/rules';
+import { isAiAction, SYMPTOMS, type ActionId, type CustomDraft, type Done, type SymptomId } from '@coachmate/rules';
 
+// The first workout the buddy made in its answer. null: it made none.
+export function readMade(stream: string): CustomDraft | null {
+  for (const row of stream.split('\n')) {
+    if (!row.startsWith('data: {')) continue;
+    const made = (JSON.parse(row.slice(6)) as { messageMetadata?: Done }).messageMetadata?.sessions?.[0];
+    if (made) return made;
+  }
+  return null;
+}
 // Reads a finished AI SDK chat stream: who answered, and the words.
 export function readFriend(stream: string): { danger: true; symptom: SymptomId | null } | { danger: false; text: string; action: ActionId } {
   let text = '', source: unknown, symptom: unknown, action: unknown;

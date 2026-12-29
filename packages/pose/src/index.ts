@@ -14,3 +14,4 @@ export * from './follow.ts';
 export * from './form.ts';
 export * from './pushupForm.ts';
 export * from './live.ts';
+export * from './moving.ts';

@@ -1,16 +1,21 @@
-import { CAMERA_PHRASES, CameraTest, EXERCISES, FORM_PHRASES, FrameClock, LiveSession, type LiveEvent, type LiveSet, judge, KIND_NAMES, KINDS, measureVideo, proven, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
+import { CAMERA_PHRASES, CameraTest, EXERCISES, FORM_PHRASES, FrameClock, LIVE, LiveSession, type LiveEvent, type LiveSet, judge, KIND_NAMES, KINDS, measureVideo, proven, report, spot, type ExerciseId, type Measured, type Run } from '@coachmate/pose';
 import { LIMITS } from '@coachmate/config';
 import { useEffect, useRef, useState } from 'react';
 import { Linking, Platform, Share } from 'react-native';
 import { askCamera, cameraAllowed, prepareCamera, type Facing } from '../platform/PoseView';
 import { readVideo, VIDEO_FPS } from '../platform/video';
 import { exercise, fromCamera, type Pattern } from '@coachmate/exercises';
-import { buddyOf, GUIDE_PHRASES, type Persona, type BuddyLine, type HomeCommand, type SymptomId } from '@coachmate/rules';
+import { answerToOffer, buddyOf, planAsked, GUIDE_PHRASES, REST_LINES, type Persona, type BuddyLine, type HomeCommand, type SymptomId } from '@coachmate/rules';
 import { Button, Card, Chips, Row, Screen, Stepper, T } from '../ui/components';
 import { Back } from './Back';
 import { useBuddy } from './useBuddy';
 import { CUE_AFTER, useGym } from './useGym';
-import { useGuide, type Home } from './useHome';
+import { homeStep, useGuide, type Home } from './useHome';
+import { useFollow } from './useFollow';
+import { useFilm } from './useFilm';
+import { useRest } from './useRest';
+import { useMusic } from './useMusic';
+import { useApp } from '../state';
 import { clock as clockTime } from '../ui/format';
 import { Stage, type Count, type First, type HomeControls } from './Stage';
 import { WeightTest } from './WeightTest';
@@ -125,45 +130,88 @@ export function CameraTestScreen() {
 type Guided = { home: Home | null; mic: boolean; change: (what: 'log' | 'skipped' | 'end') => Promise<string | null>; act: (work: () => Promise<unknown>) => Promise<string | null> };
 export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) => void; first?: First & { onUrgent: (symptom: SymptomId | null) => void }; guided?: Guided }) {
   const [live] = useState(() => new LiveSession()), [sets, setSets] = useState<LiveSet[]>([]), [view, setView] = useState<Count>({ big: '', unit: '', small: 'Opening my eyes…' }), last = useRef(0), at = useRef<number | null>(null), offered = useRef(false), awake = useRef(false);
-  const buddy = useBuddy(first?.onUrgent ?? (() => {}), (mode) => first?.onQuick(mode)), { tell, tellOne, see, guideOn, guideOff } = buddy;
+  const asks = useRef<(text: string) => string | null>(() => null);
+  const buddy = useBuddy(first?.onUrgent ?? (() => {}), (mode) => first?.onQuick(mode), (text) => asks.current(text)), { tell, tellOne, see, guideOn, guideOff } = buddy;
   const home = guided?.home ?? null, homeId = home?.id ?? null, homeOn = home !== null, [held, setHeld] = useState(false), [failed, setFailed] = useState<string | null>(null);
   const closing = (line: string | null) => { if (!line) return; setHeld(false); tell(homeId ? `${line} It is saved in your history.` : line); };
   const plan = home?.plan != null, [leaving, setLeaving] = useState(false);
-  const gym = useGym({ home: plan ? home : null, act: async (work) => closing(await guided!.act(work)), held: held || leaving, tell, onUnwell: () => first?.onHurt(), onJoke: () => tellOne('rest') });
+  const [between, setBetween] = useState(false); // a rest sheet or a social app is open, so the rest waits
+  const gym = useGym({ home: plan ? home : null, act: async (work) => closing(await guided!.act(work)), held: held || leaving || between, tell, onUnwell: () => first?.onHurt(), onJoke: () => tellOne('rest') });
   const change = async (what: 'log' | 'skipped' | 'end') => {
     try {
       const line = await guided!.change(what);
       setFailed(null); closing(line);
     } catch (e) { console.error(e); setHeld(true); setFailed(`That was not saved. ${e instanceof Error ? e.message : ''}`); }
   };
+  const trusting = useRef(() => {}); // the user says to carry on, though no movement was seen
   const command = (c: HomeCommand) => {
     if (c === 'hurt') { first?.onHurt(); return null; }
     if (c === 'pause') { setHeld(true); return 'Okay, we pause. Say continue when you are ready.'; }
-    if (c === 'resume') { setHeld(false); return 'Good. Here we go.'; }
+    if (c === 'resume') { if (!held) trusting.current(); setHeld(false); return 'Good. Here we go.'; }
     setHeld(false); void change(c === 'skip' ? 'skipped' : 'end');
     return c === 'skip' ? 'No problem. On to the next one.' : null;
   };
   const latest = useRef({ command, own: gym.own, mic: guided?.mic ?? false });
   useEffect(() => { latest.current = { command, own: gym.own, mic: guided?.mic ?? false }; });
   useEffect(() => { if (!homeOn) return; void guideOn(homeId, (c) => latest.current.command(c), (text) => latest.current.own(text), latest.current.mic); return guideOff; }, [homeOn, homeId, guideOn, guideOff]);
-  const guide = useGuide(plan ? gym.timed : home, held || leaving || buddy.waiting, (text) => tell(text, { show: false }), () => { if (plan) gym.saveTimed(gym.timed!.items.find((i) => i.exerciseId === gym.exerciseId)?.repMin ?? 0); else void change('log'); });
+  // The best rep of every set, for a reel.
+  const clips = useFilm(first !== undefined && !plan), filmed = () => {
+    const step = home && homeStep(home), item = step ? home.items[step.index] : null, keep = clips.cutLed();
+    if (homeId && item) keep?.({ sessionId: homeId, itemId: item.id, setNo: step!.setNumber, exerciseId: item.exerciseId });
+  };
+  // It counts with the user, not without them.
+  const { waiting: idle, frame: watch, follow, trust } = useFollow(homeOn ? homeId ?? 'free' : null, tell);
+  useEffect(() => { trusting.current = trust; });
+  const guide = useGuide(plan ? gym.timed : home, held || leaving || buddy.waiting || clips.asking || idle !== null, (text) => tell(text, { show: false }), () => { if (plan) gym.saveTimed(gym.timed!.items.find((i) => i.exerciseId === gym.exerciseId)?.repMin ?? 0); else { filmed(); void change('log'); } });
+  useEffect(() => { follow(guide, held || leaving || buddy.waiting || clips.asking); });
   const set = guide ?? (gym.active ? { ...gym.view, exerciseId: gym.exerciseId, steps: exercise(gym.exerciseId).steps, getReady: false } : null);
-  const doing = set ? `${plan ? 'a gym workout' : 'a guided home workout'}. ${set.small}. ${held ? 'Paused' : `${set.unit}: ${set.big}`}` : null;
+  const doing = set ? `${plan ? 'a gym workout' : 'a guided home workout'}. ${set.small}. ${held ? 'Paused' : idle ? 'Waiting for them to start moving' : `${set.unit}: ${set.big}`}` : null;
   useEffect(() => { if (doing) see('busy', doing); }, [doing, see]);
   // Without a plan: it follows whatever the user does, for as long as they like.
   const push = first?.mayPush ?? false;
   useEffect(() => { live.allowPush(push); }, [live, push]);
+  // Between two sets: water, and a social app when the user asks.
+  // One arm lifted to drink is not a new set yet, so the rest stays until a few reps are done.
+  const resting = sets.length > 0 && (view.unit === 'Rest' || (/^reps?$/.test(view.unit) && Number(view.big) < LIVE.least));
+  const { repo } = useApp(), restOf = !first ? null : plan ? (gym.resting ? `gym-${gym.view.small}` : null) : !homeOn && resting ? `set-${sets.length}` : null, micWas = useRef(false);
+  const rest = useRest({
+    rest: restOf, quiet: buddy.waiting || buddy.thinking !== null, waterAfter: plan ? 5 : 45, tell,
+    onAway: () => { micWas.current = homeOn && buddy.hears; if (homeOn) buddy.hear(false, homeId); else if (buddy.talking) buddy.stopTalking(); },
+    onBack: () => { offered.current = true; if (micWas.current) buddy.hear(true, homeId); },
+  }), { heard, busy: restBusy, away } = rest;
+  // Music is looked for from the start, and all through the workout.
+  const begun = set ? !plan || !!guide || gym.reps > 0 : view.big !== '', music = useMusic({ active: first !== undefined && !away, moment: restOf !== null ? 'rest' : begun ? 'set' : 'start', calm: () => !buddy.waiting && buddy.calm(), tell, clip: buddy.clip, playing: buddy.playing, ears: buddy.hears, own: buddy.own, covered: leaving || clips.asking || !!first?.planSheet || gym.sheet !== null || restBusy }), { heard: songHeard, order } = music;
+  if (between !== (restBusy || music.busy)) setBetween(restBusy || music.busy);
+  // "Plan a workout for me": it is made here, and then starts like the short home workout.
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
+  const plans = (text: string): string | null => {
+    const ready = homeOn ? null : first?.made, answer = ready && answerToOffer(text);
+    if (answer === 'yes') { ready!.onPress(); return ''; }
+    if (!first?.onPlan || !planAsked(text)) return null;
+    if (homeOn) return 'We are in the middle of a workout. Finish this one, then I plan the next.';
+    const since = Date.now();
+    first.onPlan(text).then((got) => { if (got) setTimeout(() => { if (!alive.current) return; if ('symptom' in got) first.onUrgent(got.symptom); else tell(got.say, { asked: text }); }, Math.max(0, 2500 - (Date.now() - since))); }, (e) => { console.error(e); if (alive.current) tell('I could not plan that. Ask me once more.'); });
+    return first.planAsks ? 'One short health question first. Then I plan your workout.' : 'On it. I am planning your workout.';
+  };
+  useEffect(() => { asks.current = first ? (text) => plans(text) ?? order(text) ?? heard(text) ?? songHeard(text) : () => null; });
+  const follows = first !== undefined;
+  useEffect(() => { if (follows) repo.autoRest().then((yes) => live.restAfter(yes ? LIMITS.reps.aim : null, LIMITS.rest.hold), console.error); }, [repo, live, follows]);
+  const strained = useRef(false); // rest was already offered in this set
   const handle = (events: LiveEvent[]) => {
     const cued = events.some((e) => e.type === 'cue');
     for (const e of events) {
-      if (e.type === 'count') tell(String(e.n), { show: false });
+      if (e.type === 'count') { strained.current = false; tell(String(e.n), { show: false }); }
+      else if (e.type === 'hold') { if (Date.now() - last.current < 1000) { strained.current = true; tell(REST_LINES.hold); } }
       else if (e.type === 'cue') setTimeout(() => { if (live.view.state === 'set') tell(e.text); }, CUE_AFTER);
       else if (e.type === 'push') { if (!cued) setTimeout(() => { if (live.view.state === 'set') tellOne(PUSH[e.step]); }, CUE_AFTER); }
       else {
         const { set } = e, mine = live.sets.length;
         setSets((all) => [...all, set]); offered.current = false;
-        first?.onSet(set);
-        tellOne('done', undefined, set.held ? '' : `${set.amount} reps. `);
+        first?.onSet(set, clips.cut(set.marks));
+        if (strained.current) strained.current = false; // take rest has just been said
+        else if (!set.held && set.amount === LIMITS.reps.aim) tell(REST_LINES.ten);
+        else tellOne('done', undefined, set.held ? '' : `${set.amount} reps. `);
         // Only an idea, and only to someone who may train normally.
         const kinds = live.sets.slice(-3).map((x) => IDEAS[exercise(fromCamera(x.kind) ?? 'plank').pattern]), idea = kinds[0];
         if (push && first?.mayAdvise && mine % 3 === 0 && idea && kinds.every((k) => k === idea)) setTimeout(() => { if (live.view.state === 'rest' && live.sets.length === mine) tellOne(idea); }, 9000);
@@ -173,27 +221,28 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
   const newest = useRef(handle);
   useEffect(() => { newest.current = handle; });
   useEffect(() => {
-    if (homeOn) return;
+    if (homeOn || away) return;
     const timer = setInterval(() => {
       const quiet = Date.now() - last.current, gone = quiet > 1000;
       if (gone && at.current !== null) newest.current(live.tick(at.current + quiet / 1000));
       const v = live.view, name = v.kind && (v.sure ? KIND_NAMES[v.kind] : `Maybe: ${KIND_NAMES[v.kind]}`), before = live.sets.at(-1);
       const next: Count = v.state === 'set' ? { big: String(v.amount), unit: v.held ? 'seconds' : v.amount === 1 ? 'rep' : 'reps', small: gone ? 'Step into view' : name ?? 'Counting' }
-        : v.state === 'rest' ? { big: clockTime(Math.floor(v.rest)), unit: 'Rest', small: `${KIND_NAMES[before!.kind]}, ${before!.amount} ${before!.held ? 'seconds' : 'reps'}` }
+        : v.state === 'rest' ? { big: clockTime(Math.ceil(Math.max(0, LIMITS.cameraRest - v.rest))), unit: 'Rest', small: `${KIND_NAMES[before!.kind]}, ${before!.amount} ${before!.held ? 'seconds' : 'reps'}` }
           : { big: '', unit: '', small: !awake.current ? 'Opening my eyes…' : gone ? 'Step into view' : v.hint ?? name ?? 'Start any exercise' };
       if (v.state === 'rest' && v.rest >= LIMITS.cameraRest && !offered.current) { offered.current = true; tellOne('next'); }
       see(v.state === 'set' ? 'busy' : v.state === 'rest' ? 'rest' : gone ? 'away' : 'idle', v.state === 'set' ? `${next.small}, ${next.big} ${next.unit} so far` : v.state === 'rest' ? `resting after ${next.small}` : gone ? 'nobody is in view' : 'no exercise started yet');
       setView((w) => (w.big === next.big && w.unit === next.unit && w.small === next.small ? w : next));
     }, 100);
     return () => clearInterval(timer);
-  }, [live, homeOn, see, tellOne]);
+  }, [live, homeOn, away, see, tellOne]);
+  useEffect(() => { if (away) see('busy', 'a short social media break'); }, [away, see]);
   const finishAll = () => { handle(live.finish()); if (live.sets.length) first?.onFinish(); else first?.onLeave(); };
-  const shown = set ? { big: set.big, unit: held ? 'Paused' : set.unit, small: failed ?? set.small } : view;
+  const shown = set ? { big: set.big, unit: held ? 'Paused' : idle === 'gone' ? 'Step into view' : idle ? 'Waiting for you' : set.unit, small: failed ?? set.small } : view;
   // A timed exercise that is ended early counts for the seconds that were done.
   const finish = () => { if (!guide) return gym.done(); const all = gym.timed!.items.find((i) => i.exerciseId === guide.exerciseId)!.repMin; gym.saveTimed(guide.unit === 'seconds left' ? all - Number(guide.big) : guide.big === 'Done' ? all : 0); };
   const controls: HomeControls | undefined = set ? {
-    exerciseId: set.exerciseId, held, steps: set.steps, getReady: set.getReady, tip: plan ? gym.tip : null, note: failed || held ? null : plan ? gym.note ?? gym.problem : null,
-    onHold: () => { setFailed(null); setHeld(!held); }, onSkip: () => { setHeld(false); void change('skipped'); }, onHear: (yes) => buddy.hear(yes, homeId), onHow: () => tell(set.steps.join(' ')),
+    exerciseId: set.exerciseId, held: held || idle !== null, steps: set.steps, getReady: set.getReady, tip: plan ? gym.tip : null, note: failed || held ? null : plan ? gym.note ?? gym.problem : null,
+    onHold: () => { setFailed(null); if (idle && !held) trust(); else setHeld(!held); }, onSkip: () => { setHeld(false); void change('skipped'); }, onHear: (yes) => buddy.hear(yes, homeId), onHow: () => tell(set.steps.join(' ')),
     onEnd: () => { if (plan) setLeaving(true); else void change('end'); }, mayHear: guided?.mic ?? false,
     gym: plan ? { resting: gym.resting, reps: gym.reps, timed: !!guide, onDone: guide?.getReady ? null : finish, onRest: () => { void gym.goOn(); }, onFix: () => { void gym.fix(); }, weight: gym.weight, film: gym.film, filming: gym.filming, askFilm: gym.askFilm, scan: gym.scanning ? { onRead: gym.onRead, onStop: gym.stopScan } : null } : null,
   } : undefined;
@@ -205,10 +254,12 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
       <Button title="End workout" onPress={() => { setLeaving(false); void change('end'); }} />
       <Button title="Leave, and carry on later" onPress={() => first?.onLeave()} />
     </>
-  ) : gym.sheet;
-  return <Stage {...shown} first={first} buddy={buddy} home={controls} sheet={sheet} sets={home ? [] : sets} onFinish={home ? undefined : finishAll} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onEngine={() => { awake.current = true; }}
+  ) : first?.planSheet ?? clips.sheet ?? gym.sheet ?? rest.sheet ?? music.sheet;
+  return <Stage {...shown} first={first} buddy={buddy} home={controls} sheet={sheet} rest={<>{music.card}{rest.card}</>} cover={rest.cover} film={clips.film} askFilm={clips.ask} player={music.player} onMusic={first ? music.open : undefined} sets={home ? [] : sets} onFinish={home ? undefined : finishAll} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onEngine={() => { awake.current = true; }}
     onFrame={(landmarks, aspect, t, ms, people) => {
       last.current = Date.now(); at.current = t;
+      if (homeOn) watch(landmarks, aspect, t);
+      if (!plan) clips.saw(landmarks, aspect, t, people ?? 1, guide ? guide.work !== null : live.view.state === 'set', guide);
       if (plan) gym.frame(landmarks, aspect, t, ms, people); else if (!homeOn) handle(live.frame(landmarks, aspect, t, (people ?? 1) <= 1));
     }} />;
 }

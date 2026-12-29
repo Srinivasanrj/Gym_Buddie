@@ -23,6 +23,17 @@ export type WorkoutScore = { id: string; at: number; records: number; kg: number
 export const bestWorkout = (list: readonly WorkoutScore[]): WorkoutScore | null =>
   list.filter((w) => w.reps > 0).reduce<WorkoutScore | null>((top, w) => (!top || (w.records - top.records || w.kg - top.kg || w.reps - top.reps || w.at - top.at) > 0 ? w : top), null);
 
+export type ClipScore = { exerciseId: string; at: number; size: number; seen: number; record: boolean };
+// Only the best clips: the best one of each exercise, and more of the same when there are few exercises. A clip in which the body is not clearly seen is only used when there is nothing better.
+// Best: a new record, then the fullest movement, then the newest. The very best opens the reel, and the others follow in the order they were done.
+export function bestClips<C extends ClipScore>(clips: readonly C[]): C[] {
+  const { most, few, clear } = LIMITS.reel.best, good = clips.filter((c) => c.seen >= clear);
+  const ranked = [...(good.length ? good : clips)].sort((a, b) => Number(b.record) - Number(a.record) || b.size - a.size || b.at - a.at);
+  const tops = ranked.filter((c, i) => ranked.findIndex((x) => x.exerciseId === c.exerciseId) === i).slice(0, most);
+  const [first, ...rest] = [...tops, ...ranked.filter((c) => !tops.includes(c)).slice(0, Math.max(0, few - tops.length))];
+  return first ? [first, ...rest.sort((a, b) => a.at - b.at)] : [];
+}
+
 // Clips that are in no reel are deleted after this time.
 export const clipIsOld = (at: number, now: number) => now - at > LIMITS.reel.clipHours * 3_600_000;
 

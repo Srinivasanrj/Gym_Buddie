@@ -6,6 +6,10 @@ export const LIMITS = {
   reps: { aim: 10, least: 8 }, // a set stops at 10. Under 8 counts as too heavy
   resumeHours: 4, // a workout left open longer than this does not start by itself when the app opens
   cameraRest: 60, // seconds of rest before the buddy offers the next set, when there is no plan
+  // Between two sets. hold: seconds without a new rep before rest is offered. Water comes back every waterAgain seconds. social: minutes to choose from.
+  rest: { hold: 4, waterAgain: 120, social: [5, 7, 10], warnSeconds: 60 },
+  // Seconds. first: after the page opens. every: between two looks at whether music is on, and everyMic when that takes the microphone. listen: how long the microphone listens. song: how long until it is looked up again, as the next song may be on. most: lookups in one workout.
+  music: { first: 4, every: 15, everyMic: 90, listen: 8, song: 180, most: 15 },
   buddy: { first: 12, again: 22, most: 6 }, // seconds of quiet before the coach says something, and how often without an answer
   // Most strength days a week; further free days become mobility days.
   strengthDays: { beginner: 3, intermediate: 5 },
@@ -61,6 +65,7 @@ export const LIMITS = {
     before: 0.4, after: 0.6, // seconds shown around the best rep
     maxRepSeconds: 8,
     exercises: 5,         // at most this many in one reel
+    best: { most: 6, few: 3, clear: 0.7 }, // the reel of best clips: at most and at least this many when there are enough, and the share of the body that has to be seen
   },
   photoEveryDays: 14,
 } as const;
