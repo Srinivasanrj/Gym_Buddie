@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ACTIONS, coachFacts, isAiAction, moodInText, MOODS, quickAnswer, QUESTIONS, replyProblem, urgentInText, urgentReply, type FactInput } from '../src/index.ts';
+import { ACTIONS, coachFacts, freshWords, isAiAction, moodInText, MOODS, quickAnswer, QUESTIONS, replyProblem, urgentInText, urgentReply, type FactInput } from '../src/index.ts';
 
 test('urgent symptoms are caught however they are written', () => {
   const cases: Record<string, string[]> = {
@@ -42,4 +42,14 @@ test('quick answers use real numbers, stay short, and never shame an empty week'
   assert.match(quickAnswer('week', { ...input, week: { done: 0, planned: 3 } }, 'strict').reply, /no catching up/);
   assert.match(quickAnswer('weight', input, 'friendly').reply, /Log a workout/);
   for (const q of QUESTIONS) { const a = quickAnswer(q.id, input, 'funny'); assert.ok(a.reply.split(' ').length < 40); assert.ok(a.action in ACTIONS); }
+});
+
+test('the coach does not say the same thing twice', () => {
+  const before = ['Hi! Your push workout is waiting for you today.', 'Nice. Shall we go to today’s workout?'];
+  assert.equal(freshWords('Biryani sounds great! Shall we go to today’s workout now?', before), 'Biryani sounds great!');
+  assert.equal(freshWords('That sounds like a long day. What happened?', before), 'That sounds like a long day. What happened?');
+  assert.equal(freshWords('Shall we go to today’s workout?', before), 'Shall we go to today’s workout?'); // never empty
+  const safe = 'Please see a doctor if it stays.';
+  assert.equal(freshWords(`Sorry to hear that. ${safe}`, [safe]), `Sorry to hear that. ${safe}`);
+  assert.equal(freshWords('பிரியாணி அருமை! இன்று உங்கள் பயிற்சி தயாராக இருக்கிறது.', ['வணக்கம்! இன்று உங்கள் பயிற்சி தயாராக இருக்கிறது.']), 'பிரியாணி அருமை!');
 });

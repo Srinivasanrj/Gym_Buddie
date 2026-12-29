@@ -71,6 +71,16 @@ export function replyProblem(text: string, facts: readonly string[]): string | n
   return null;
 }
 
+const wordsOf = (text: string) => new Set(text.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? []);
+const alike = (a: Set<string>, b: Set<string>) => [...a].filter((w) => b.has(w)).length / Math.max(a.size, b.size);
+// Leaves out whole sentences the coach has already said, in the same or nearly the same words. Safety advice always stays, and there is always something left to say.
+const KEEP = /doctor|physio|emergency|stop|pain|डॉक्टर|दर्द|மருத்துவ|வலி/i;
+export function freshWords(reply: string, before: readonly string[]): string {
+  const parts = (text: string) => text.trim().split(/(?<=[.!?।])\s+/), old = before.flatMap(parts).map(wordsOf).filter((w) => w.size > 2);
+  const kept = parts(reply).filter((s) => { const w = wordsOf(s); return w.size < 3 || KEEP.test(s) || !old.some((o) => alike(w, o) >= 0.7); });
+  return kept.some((s) => wordsOf(s).size > 1) ? kept.join(' ') : reply.trim();
+}
+
 export type FactInput = {
   purpose?: string | null; // why the user trains, in their own words
   goal: string; experience: string; units: string; injuries: string[]; equipment: string[]; gentle: boolean; unasked?: boolean; free?: boolean; // unasked: no health answer yet. free: no training days are known

@@ -87,3 +87,9 @@ test('the buddy never says that it opens the camera: the sentence goes, and the 
   for (const text of ['The camera counts your reps.', 'Keep your phone still so the camera sees you.', 'I can count with the camera. You start it.', "Let's start with squats.", 'Open the camera when you are ready.']) assert.deepEqual(honest(text), { text, claimed: false });
   assert.equal(honest('Chalo! Main camera khol raha hoon.').text, 'Chalo!');
 });
+test('a sore joint is answered, and is not an emergency', async () => {
+  const sore = agent([[['emergency', { sign: 'only_joint_or_muscle_pain' }]], 'Stop that exercise for now, and see a physio if it stays.']);
+  assert.deepEqual((await answer(wire('my knee hurts'), sore.model)).body, { source: 'ai', reply: 'Stop that exercise for now, and see a physio if it stays.', action: 'none' });
+  const danger = agent([[['emergency', { sign: 'chest_pain' }]], 'Hmm']);
+  assert.deepEqual((await answer(wire('me duele el pecho'), danger.model)).body, { source: 'safety_rule', symptom: null });
+});
