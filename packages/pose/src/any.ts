@@ -21,11 +21,12 @@ export class AnyCounter {
   private readonly counters = IDS.map((id) => ({ id, counter: new RepCounter(id), reps: [] as number[], took: new Map<number, { seconds: number; size: number }>() }));
   private other: { kind: Kind; since: number } | null = null;
   private last: number | null = null;
+  private first: number | null = null; // the first picture. Nothing was done before it
 
   frame(landmarks: readonly Landmark[], aspect: number, t: number) {
     if (this.last !== null && t <= this.last) return;
     const lost = this.last !== null && t - this.last > 0.7;
-    this.last = t;
+    this.last = t; this.first ??= t;
     for (const c of this.counters) {
       if (lost) c.counter.update(null, aspect, t);
       for (const e of c.counter.update(landmarks, aspect, t).events) if (e.type === 'rep') { c.reps.push(t); c.took.set(t, { seconds: e.seconds, size: e.size ?? 1 }); }
@@ -42,7 +43,8 @@ export class AnyCounter {
     } else this.other = null;
     this.hint = kind && kind !== 'none' ? null : this.missing(landmarks);
     if (!this.now) return;
-    if (kind === this.now.kind) this.now.to = t;
+    // Nothing moves in a plank, so the name comes and goes. While it is still the best guess, the plank goes on.
+    if (kind === this.now.kind || (this.now.kind === 'plank' && !kind && this.eyes.maybe === 'plank')) this.now.to = t;
     if (this.now.reps !== null) this.now.reps = this.count(this.now);
   }
 
@@ -64,7 +66,7 @@ export class AnyCounter {
     // A set that was interrupted by a wrong name goes on where it was.
     const same = [...this.sets].reverse().find((s) => s.kind === kind);
     if (same && t - this.end(same) <= TOGETHER) { if (before && before !== same && !before.reps) this.sets.splice(this.sets.indexOf(before), 1); this.now = same; same.to = t; this.other = null; return; }
-    this.now = { kind, from: Math.max(free, t - EARLIER), to: t, reps: TIMED.includes(kind) ? null : 0 };
+    this.now = { kind, from: Math.max(free, this.first ?? t, t - EARLIER), to: t, reps: TIMED.includes(kind) ? null : 0 };
     this.sets.push(this.now);
     this.other = null;
   }

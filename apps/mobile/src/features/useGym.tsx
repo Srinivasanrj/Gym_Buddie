@@ -1,5 +1,5 @@
 import { exercise } from '@coachmate/exercises';
-import { CameraSet, checked, COUNTED, coachFor, FrameClock, KIND_NAMES, proven, Recogniser, setDone, tipFor, WeightReader, type Kind, type Landmark } from '@coachmate/pose';
+import { CameraSet, checked, COUNTED, coachFor, FrameClock, KIND_NAMES, LIVE, proven, Recogniser, setDone, tipFor, WeightReader, type Kind, type Landmark } from '@coachmate/pose';
 import { answerToOffer, countSaid, itemDone, showWeight, toKg, weightSaid } from '@coachmate/rules';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
@@ -80,6 +80,8 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
   };
   // The set is over because the user says so.
   const done = () => { if (run?.cam.view.reps) run.cam.finish(); else wonder({ reps: item?.repMax ?? null, by: 'user', sure: false }); };
+  // The workout is being left in the middle of a set. What the camera counted so far is kept, without a question.
+  const keep = async () => { const reps = open ? (open.by === 'camera' ? open.reps ?? 0 : 0) : on && run ? each(run.cam.view.reps) : 0; if (reps >= LIVE.least) await save(reps, kg, 'camera', false); };
   const fix = () => once(async () => {
     const from = s?.items.findLast((i) => i.logs.length > 0), log = from?.logs.at(-1);
     if (!s || !from || !log) return;
@@ -195,6 +197,7 @@ export function useGym({ home, act, held, tell, onUnwell, onJoke }: Options) {
     own, sheet, scanning, resting, done, fix, goOn, problem,
     // Held for a time, so the clock leads it: the whole time, without the rest, which has already run.
     timed: useMemo<Home | null>(() => (home && on && !counted && !question ? { ...home, items: home.items.map((i) => ({ ...i, repMin: i.repMax, restSeconds: 0 })) } : null), [home, on, counted, question]),
+    keep,
     saveTimed: (reps: number) => { void save(Math.max(0, reps), null, 'user', true); },
     active: !!s && !!item, exerciseId: item?.exerciseId ?? '', reps: now.reps, counts: !!counted && on,
     film: run?.film ?? null, filming: !!run?.film && on && !open, askFilm: hasClips && clips === null && on && !now.reps ? () => setFilm(true) : null,

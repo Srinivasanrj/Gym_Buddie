@@ -57,9 +57,9 @@ export function CameraFirst() {
     }).catch((e) => { console.error(e); setState('off'); });
   }, [repo, open, carry, go]);
 
-  const leave = () => (router.canGoBack() ? router.back() : router.replace('/'));
   // Every set is saved the moment it ends, one after the other.
   const saved = useRef<{ id: string | null; work: Promise<void> }>({ id: null, work: Promise.resolve() }), [unsaved, setUnsaved] = useState(false);
+  const leave = () => { void saved.current.work.then(() => (router.canGoBack() ? router.back() : router.replace('/'))); }; // the next page shows what was saved
   const onSet = (set: LiveSet, keep?: KeepClip) => {
     const exerciseId = fromCamera(set.kind), s = saved.current;
     if (!exerciseId || !user) return;

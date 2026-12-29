@@ -23,3 +23,32 @@ Training also uses windows in which a set has only just begun or ended, so the a
 `made.py` builds the movements for 10 exercises without open recordings, from the steps the app shows. Nobody really did them, so treat these names as untested. `python made.py` draws them.
 
 To add an exercise, the model needs labelled recordings of it, from at least 10 people. Add its name to `CLASSES` here and to `KINDS` in `packages/pose/src/recognise.ts`, in the same order.
+
+**The five that were improved (27 December 2026).** Deadlift, bench press, lat pulldown, pull-up and plank. Two bench clips had been tracked half upright and are now laid flat (`flat()`), and varied deadlifts, bench presses, lying flies, squats with weights and standing still were added in `made.py`. A plank stays one hold while its name flickers.
+Real people were only used for testing: joint angles of gym staff (Cridlig 2026, [Sana Exercise Pose Landmark Dataset](https://doi.org/10.5281/zenodo.18903598), CC BY 4.0), rebuilt as side views with average bone lengths. The range of the varied deadlifts was chosen after looking at these, so they are not a fully independent test.
+
+| | Before | After |
+| --- | --- | --- |
+| Deadlift, rebuilt from real angles, named | 6 of 15 | 11 of 15 |
+| Plank, the same | 5 of 5 | 5 of 5 |
+| Bench press, animations from 8 sides, named | 46% | 88% |
+| Deadlift, lat pulldown, pull-up, plank, animations | 100% | 100% |
+| Squat, rebuilt from real angles, both knees alike | 12 of 12 | 12 of 12 |
+| The first 10 exercises, 3 real workouts | 90 of 90 | 90 of 90 |
+
+Bench press, lat pulldown and pull-up are still not checked on real people. The animations are the ones the network was trained on, so their numbers are too good. A cable pull-through is still called a deadlift.
+The model in the app had 26 rounds, and then 8 gentle ones (`python train_all.py 8 final tune`) after the squats with weights and standing still were added. After a stop, add `resume` to the same command to go on from the last round.
+
+## The other 24 (28 December 2026)
+
+**Counting changed, the model did not.** Chest fly, rear fly, band pull-apart, mountain climber and leg press can now be counted from one side when the other is hidden (`one` in `packages/pose/src/counter.ts`). Dip and reverse snow angel are measured in a new way. The rules were chosen on one set of made films and checked on another. On the second set of 416 films, 93% are counted within one rep.
+
+**Two trained models were tried and not used.** `train_all.py` and `made.py` now hold the settings of the second one: more hidden arms and legs, shallower movements, more neck and back turns. So running them does not give the model that is in the app.
+
+| | In the app | Second try |
+| --- | --- | --- |
+| Hard films, named | 83% | 88% |
+| Hard films, saved with the right name and count | 83% | 87% |
+| Deadlifts from real joint angles, named | 11 of 15 | 9 of 15 |
+
+Still weak: neck turn, seated knee lift with one knee hidden (counts half), and the Smith machine hip thrust, whose animation is faulty. None of the 24 was checked on real people.
