@@ -8,7 +8,7 @@ import type { Kind } from './recognise.ts';
 
 export const LIVE = {
   quiet: 7,       // seconds after a rep before the set is over
-  left: 3,        // seconds without a held exercise, such as a plank, before it is over
+  left: 5,        // seconds without a held exercise, such as a plank, before it is over
   least: 3,       // fewer reps are more likely a wrong look than a set
   leastHeld: 10,  // seconds
   from: 5,        // the first rep that may be called slow
@@ -39,6 +39,7 @@ export class LiveSession {
   private all = new AnyCounter();
   private coaches = new Map<string, Coach>();
   private n = 0; private gaps: number[] = []; private lastRep = 0; private seen = 0; private step = 0;
+  private guess: Exclude<Kind, 'none'> | null = null; // what the reps were shown as, while the name was not clear
   private endedAt: number | null = null;  // of the set before
   private startedAt = 0;
   private t = 0;
@@ -57,7 +58,7 @@ export class LiveSession {
     this.all.frame(landmarks, aspect, t);
     const out: LiveEvent[] = [], now = this.all.now;
     // Another exercise began without a pause, so the one before is finished first. Its own reps are already known.
-    if (before && now !== before && this.n >= (before.kind === 'plank' ? LIVE.leastHeld : LIVE.least)) out.push(...this.close(before, before.kind === 'plank' ? this.seen : this.lastRep));
+    if (before && now !== before && (before.kind === 'plank' || !TIMED.includes(before.kind)) && this.n >= (before.kind === 'plank' ? LIVE.leastHeld : LIVE.least)) out.push(...this.close(before, before.kind === 'plank' ? this.seen : this.lastRep));
     else if (before && now !== before) this.fresh();
     for (const id of FORM_IDS) {
       if (now && now.kind !== id) { this.coaches.delete(id); continue; } // starts again when its exercise does
@@ -65,7 +66,7 @@ export class LiveSession {
       const said = this.coaches.get(id)!.frame(landmarks, aspect, t)?.say;
       if (said && now?.kind === id && alone) out.push({ type: 'cue', text: said });
     }
-    if (now?.kind === 'plank' && this.all.eyes.kind === 'plank') this.seen = t;
+    if (now?.kind === 'plank') this.seen = now.to;
     return [...out, ...this.tick(t)];
   }
   // Also called while nobody is in view, so a set still ends and the rest goes on.
@@ -77,28 +78,40 @@ export class LiveSession {
     if (n > this.n) {
       if (this.n && n === this.n + 1) this.gaps.push(t - this.lastRep); else if (!this.n) this.startedAt = t;
       this.n = n; this.lastRep = t;
+      if (!now || TIMED.includes(now.kind)) this.guess = this.maybe();
       out.push({ type: 'count', n });
       const slow = this.gaps.length >= 4 && this.gaps[this.gaps.length - 1] > LIVE.slower * middle(this.gaps.slice(0, 3));
       // The last reps are where a trainer helps. Never after a rep that looked wrong.
       const faults = (now && this.coaches.get(now.kind)?.faults) ?? [], clean = !faults[faults.length - 1];
       if (this.push && clean && now && this.step < 3 && (this.step ? true : slow && n >= LIVE.from)) { out.push({ type: 'push', step: this.step as 0 | 1 | 2 }); this.step++; }
     } else if (this.n && t - this.lastRep > LIVE.quiet) {
-      if (now && !TIMED.includes(now.kind) && this.n >= LIVE.least) out.push(...this.close(now, this.lastRep)); else this.restart();
+      const done = this.counted(); if (done && this.n >= LIVE.least) out.push(...this.close(done, this.lastRep)); else this.restart();
     }
     return out;
   }
   // The user is finished, or taps that the set is done.
   finish(): LiveEvent[] {
-    const now = this.all.now;
-    if (now && this.n >= (now.kind === 'plank' ? LIVE.leastHeld : LIVE.least)) return this.close(now, now.kind === 'plank' ? this.seen : this.lastRep);
+    const done = this.counted();
+    if (done && this.n >= (done.kind === 'plank' ? LIVE.leastHeld : LIVE.least)) return this.close(done, done.kind === 'plank' ? this.seen : this.lastRep);
     this.restart(); return [];
   }
 
+  // What the reps so far belong to. Reps that were counted aloud are never dropped only because the name stayed a guess.
+  private counted(): Done | null {
+    const { now } = this.all;
+    if (now && (now.kind === 'plank' || !TIMED.includes(now.kind))) return now;
+    return this.guess && { kind: this.guess, from: this.startedAt, to: this.lastRep, reps: this.n };
+  }
+  // A guess counts before the first set. After that only for the same exercise again, so walking about in a rest is not a set.
+  private maybe(): Exclude<Kind, 'none'> | null {
+    const { maybe } = this.all.eyes;
+    return maybe && maybe !== 'none' && !TIMED.includes(maybe) && (this.endedAt === null || maybe === this.sets.at(-1)?.kind) ? maybe : null;
+  }
   private amount(): number {
-    const { now, eyes } = this.all;
+    const { now } = this.all, maybe = this.maybe();
     if (now?.kind === 'plank') return Math.round(now.to - now.from);
     if (now && !TIMED.includes(now.kind)) return Math.max(0, (now.reps ?? 0) - (this.closed.get(now) ?? 0));
-    return eyes.maybe && eyes.maybe !== 'none' && !TIMED.includes(eyes.maybe) && this.endedAt === null ? this.all.reps(eyes.maybe) : 0; // while resting, only a clear exercise counts
+    return maybe ? this.all.reps(maybe) : 0;
   }
   private close(done: Done, at: number): LiveEvent[] {
     const kind = done.kind, held = kind === 'plank', began = held ? at - this.n : this.startedAt;
@@ -109,6 +122,6 @@ export class LiveSession {
     if (next && next !== done && !TIMED.includes(next.kind)) { this.closed.set(done, done.reps ?? 0); this.fresh(); } else this.restart();
     return [{ type: 'set', set }];
   }
-  private fresh() { this.n = 0; this.gaps = []; this.lastRep = 0; this.step = 0; this.seen = 0; }
+  private fresh() { this.n = 0; this.gaps = []; this.lastRep = 0; this.step = 0; this.seen = 0; this.guess = null; }
   private restart() { this.fresh(); this.closed.clear(); this.all = new AnyCounter(); this.coaches.clear(); }
 }

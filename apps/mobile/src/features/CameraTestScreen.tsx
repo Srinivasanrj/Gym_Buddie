@@ -187,6 +187,10 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
     }, 100);
     return () => clearInterval(timer);
   }, [live, homeOn, see, tellOne]);
+  // The set that is going on is kept, also when the page is left with the X or the browser's back button.
+  const keep = useRef(() => {});
+  useEffect(() => { keep.current = () => { if (!homeOn) for (const e of live.finish()) if (e.type === 'set') first?.onSet(e.set); }; });
+  useEffect(() => () => keep.current(), []);
   const finishAll = () => { handle(live.finish()); if (live.sets.length) first?.onFinish(); else first?.onLeave(); };
   const shown = set ? { big: set.big, unit: held ? 'Paused' : set.unit, small: failed ?? set.small } : view;
   // A timed exercise that is ended early counts for the seconds that were done.
@@ -202,11 +206,11 @@ export function LiveFind({ onClose, first, guided }: { onClose: (why?: string) =
       <T size="title">End this workout?</T>
       <T>The sets you did are saved.</T>
       <Button big kind="primary" title="Keep going" onPress={() => setLeaving(false)} />
-      <Button title="End workout" onPress={() => { setLeaving(false); void change('end'); }} />
-      <Button title="Leave, and carry on later" onPress={() => first?.onLeave()} />
+      <Button title="End workout" onPress={() => { void gym.keep().then(() => { setLeaving(false); return change('end'); }); }} />
+      <Button title="Leave, and carry on later" onPress={() => { void gym.keep().then(() => first?.onLeave()); }} />
     </>
   ) : gym.sheet;
-  return <Stage {...shown} first={first} buddy={buddy} home={controls} sheet={sheet} sets={home ? [] : sets} onFinish={home ? undefined : finishAll} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onEngine={() => { awake.current = true; }}
+  return <Stage {...shown} first={first && { ...first, onLeave: () => { keep.current(); first.onLeave(); } }} buddy={buddy} home={controls} sheet={sheet} sets={home ? [] : sets} onFinish={home ? undefined : finishAll} onProblem={(why) => onClose(`The camera stopped. ${why}`)} onDone={() => onClose()} onEngine={() => { awake.current = true; }}
     onFrame={(landmarks, aspect, t, ms, people) => {
       last.current = Date.now(); at.current = t;
       if (plan) gym.frame(landmarks, aspect, t, ms, people); else if (!homeOn) handle(live.frame(landmarks, aspect, t, (people ?? 1) <= 1));
