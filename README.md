@@ -5,6 +5,8 @@ The app name is set in `packages/config/src/app.json`.
 
 **Try it: [srinivasanrj.github.io/Gym_Buddy](https://srinivasanrj.github.io/Gym_Buddy/).** There is nothing to install and no sign-up. The coach server sleeps when nobody uses it, so the first reply can take about a minute.
 
+**Watch the demo film (1:54):** [Gym Buddy demo](https://github.com/Srinivasanrj/Gym_Buddy/releases/tag/demo).
+
 1. Write "make me a 12 minute chest workout for home", in English or an Indian language, and answer the one health question.
 2. Tap **Start**. With a camera, stand back until your whole body is in view. Without one, do the set and enter the reps yourself.
 3. Or tap **Train** and do squats: the app names the exercise, counts aloud and shows a report when you tap **Finish**.
