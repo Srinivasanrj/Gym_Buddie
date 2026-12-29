@@ -1,4 +1,4 @@
-# Gym Buddie
+# Gym Buddy
 
 A Gen Z gym buddy that you talk to. It counts your reps, fixes your form and hypes you through the last ones. It runs on Android, iOS and the web from one codebase.
 The app name is set in `packages/config/src/app.json`.
@@ -11,7 +11,7 @@ The app name is set in `packages/config/src/app.json`.
 
 Made for the Sarvam Year-End Hackathon 2026, in the track **Hit the Gym**. It uses nine Sarvam products: Sarvam 105B, Token Factory, Prism, Saaras, Bulbul, Dictate, Sarvam Translate, Document AI and Content Studio. [What each one does](#the-coach-server).
 
-Gym Buddie does not replace a doctor, a trainer or a spotter.
+Gym Buddy does not replace a doctor, a trainer or a spotter.
 
 The app is being rebuilt around agents, one phase at a time.
 

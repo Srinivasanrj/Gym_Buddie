@@ -10,6 +10,6 @@ export function weightResult({ realKg, readKg, sure }: WeightRun): WeightResult 
 // Plain text for the user to share. No name and no pictures.
 export function weightReport(device: string, runs: readonly WeightRun[]): string {
   const kg = (n: number | null) => (n === null ? 'nothing' : `${Math.round(n * 100) / 100} kg`), of = (r: WeightResult) => runs.filter((x) => weightResult(x) === r).length;
-  return [`Gym Buddie weight test, ${device}`, ...runs.map((r, i) => `${i + 1}. ${r.kind}: ${weightResult(r)}. Read ${kg(r.readKg)}, really ${kg(r.realKg)}.`),
+  return [`Gym Buddy weight test, ${device}`, ...runs.map((r, i) => `${i + 1}. ${r.kind}: ${weightResult(r)}. Read ${kg(r.readKg)}, really ${kg(r.realKg)}.`),
     `Total of ${runs.length}: right ${of('right')}, asked ${of('asked, right') + of('asked, wrong')}, not read ${of('not read')}, wrong without asking ${of('wrong')}.`].join('\n');
 }

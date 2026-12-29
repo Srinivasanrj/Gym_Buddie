@@ -1,4 +1,4 @@
-// Camera rep counting and form rules from Gym Buddie. Used by workouts and the camera test.
+// Camera rep counting and form rules from Gym Buddy. Used by workouts and the camera test.
 // The camera screens themselves are in the Git tag gym-buddie-v1.
 export * from './engine.ts';
 export * from './counter.ts';

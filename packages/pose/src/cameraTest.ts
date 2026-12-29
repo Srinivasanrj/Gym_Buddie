@@ -83,7 +83,7 @@ export type Run = { exercise: ExerciseId; kind: 'live' | 'video'; measured: Meas
 export function report(phone: string, runs: readonly Run[]): string {
   const off = runs.reduce((n, r) => n + Math.abs(r.measured.reps - r.real), 0), real = runs.reduce((n, r) => n + r.real, 0);
   return [
-    `Gym Buddie camera test, ${phone}`,
+    `Gym Buddy camera test, ${phone}`,
     ...runs.map(({ exercise, kind, measured: m, real: did, engine }, i) => `${i + 1}. ${EXERCISES[exercise].name}, ${kind}: ${judge(m, did, kind === 'live').passed ? 'PASS' : 'FAIL'}. Counted ${m.reps} of ${did}, too shallow ${m.partial}. ${m.fps.toFixed(1)} fps, visible ${Math.floor(m.seen * 100)}%, longest gap ${m.longestGap.toFixed(1)} s, ${m.seconds.toFixed(0)} s long${m.thinkMs === null ? '' : `, ${m.thinkMs.toFixed(0)} ms a frame`}. ${engine}`),
     `Total: ${off} reps wrong out of ${real} real reps.`,
   ].join('\n');

@@ -83,7 +83,7 @@ export default function Settings() {
       <T>Your data is stored on this device. Nothing is sent anywhere{data?.ai ? ', except what the AI coach needs: what you write or say to it, facts about your training, the words it says aloud, a photo of a plan if you scan one, and the numbers in a reel if you ask for a voice or caption. That goes to Sarvam AI' : ''}, and it is never used for advertising. If you remove the app or clear your browser data, it is lost.{Platform.OS === 'ios' ? ' Your own iCloud backup may include it.' : ''}</T>
       <T bold>Your data</T>
       <T>Download everything the app knows about you, photos included. Reels are saved one by one, in Progress, Reels. Keep the file somewhere safe: anyone who has it can read it.</T>
-      <Button title="Download my data" onPress={() => act(async () => saveText(`gym-buddie-data-${today()}.json`, await repo.exportAll()))} />
+      <Button title="Download my data" onPress={() => act(async () => saveText(`gym-buddy-data-${today()}.json`, await repo.exportAll()))} />
       {note && <T live bold>{note}</T>}
       <T>{DISCLAIMER}</T>
       <T size="small" dim>Exercise recognition learned from the MM-Fit dataset (Strömbäck, Huang, Radu) and 3D Exercise Animations by SportsReflector (sportsreflector.com/animations), changed for training, licensed under CC BY 4.0.</T>

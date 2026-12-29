@@ -30,7 +30,7 @@ export function ReelExtras({ id, reel, reelKey, language, voice, onVoice, onShee
     const facts = [reel.title, ...reel.scenes.map((s) => `${s.name}: ${s.line}${s.note === 'New record' ? ', new record' : ''}`), ...reel.stats.map((s) => `${s.small}: ${s.big}`)];
     const { caption } = await askServer<{ caption: string }>('/caption', { facts, language }, { workout: id, seconds: 50 });
     if (replyProblem(caption, facts)) throw new Error('The caption was not usable.');
-    if (!gone.current) setWords({ key: reelKey, text: `${caption}\n#GymBuddie` });
+    if (!gone.current) setWords({ key: reelKey, text: `${caption}\n#GymBuddy` });
   }, 'I could not write a caption right now. Try again later.');
   const text = words?.key === reelKey ? words.text : null;
   return (

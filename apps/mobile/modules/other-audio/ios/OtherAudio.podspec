@@ -4,7 +4,7 @@ Pod::Spec.new do |s|
   s.summary        = 'Tells whether another app is playing sound.'
   s.description    = 'Tells whether another app is playing sound. Records nothing.'
   s.license        = 'MIT'
-  s.author         = 'Gym Buddie'
+  s.author         = 'Gym Buddy'
   s.homepage       = 'https://docs.expo.dev/modules/'
   s.platforms      = { :ios => '16.4' }
   s.swift_version  = '5.9'
