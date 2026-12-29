@@ -1,10 +1,11 @@
-import { PERSONAS, WEEKDAYS } from '@coachmate/rules';
+import { PERSONAS, PICKED, WEEKDAYS, type Persona } from '@coachmate/rules';
 import { useRouter, type Href } from 'expo-router';
 import { ChevronRight } from 'lucide-react-native';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { AREAS, GOALS, KIT, LEVELS } from '../../features/facts';
+import { say, setVoicePersona } from '../../platform/voice';
 import { today, useUser } from '../../state';
 import { Pill, Press, Words } from '../../ui/chat';
 import { Button, Chips, Field, Sheet, T } from '../../ui/components';
@@ -23,6 +24,13 @@ export default function You() {
   const [changing, setChanging] = useState<Fact | null>(null), [name, setName] = useState(''), [why, setWhy] = useState('');
   const [asking, setAsking] = useState(false), [problem, setProblem] = useState(false);
   const act = async (work: () => Promise<unknown>) => { try { await work(); await reload(); setProblem(false); setAsking(false); } catch (e) { console.error(e); setProblem(true); } };
+  // The new voice says hello at once, and reads the chat from then on, unless that was turned off.
+  const pick = (who: Persona) => act(async () => {
+    await repo.setPersona(who); setVoicePersona(who);
+    if (!await repo.voiceOn()) return;
+    if (await repo.chatAloud() == null) await repo.setChatAloud(true);
+    say(PICKED[who], { chat: true });
+  });
   const askHealth = () => router.navigate(healthInChat());
   const facts: [Fact, string][] = [
     ['Name', user.name || 'Not told yet'], ['Why you train', user.purpose ?? 'Not told yet'], ['Goal', names(GOALS, [user.goal])], ['Experience', names(LEVELS, [user.experience])], ['Go easy on', names(AREAS, user.injuries) || 'Nothing'], ['Equipment at home', names(KIT, user.equipment) || 'None'],
@@ -61,7 +69,7 @@ export default function You() {
         </View>
         <View style={[s.glass, { gap: 12 }]}>
           <Words kind="title">Your buddy</Words>
-          <Chips columns={2} label="Your buddy" options={BUDDIES} selected={user.persona ? [user.persona] : []} onPress={(v) => { void act(() => repo.setPersona(v)); }} />
+          <Chips columns={2} label="Your buddy" options={BUDDIES} selected={user.persona ? [user.persona] : []} onPress={(v) => { void pick(v); }} />
         </View>
         <View style={s.glass}>
           {line('Bring a trainer’s plan', null, '/profile/days', true)}
