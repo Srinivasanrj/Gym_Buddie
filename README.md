@@ -3,7 +3,7 @@
 A Gen Z gym buddy that you talk to. It counts your reps, fixes your form and hypes you through the last ones. It runs on Android, iOS and the web from one codebase.
 The app name is set in `packages/config/src/app.json`.
 
-**Try it: [srinivasanrj.github.io/Gym_Buddie](https://srinivasanrj.github.io/Gym_Buddie/).** There is nothing to install and no sign-up. The coach server sleeps when nobody uses it, so the first reply can take about a minute.
+**Try it: [srinivasanrj.github.io/Gym_Buddy](https://srinivasanrj.github.io/Gym_Buddy/).** There is nothing to install and no sign-up. The coach server sleeps when nobody uses it, so the first reply can take about a minute.
 
 1. Write "make me a 12 minute chest workout for home", in English or an Indian language, and answer the one health question.
 2. Tap **Start**. With a camera, stand back until your whole body is in view. Without one, do the set and enter the reps yourself.
