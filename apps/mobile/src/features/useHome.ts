@@ -1,5 +1,5 @@
 import { exercise } from '@coachmate/exercises';
-import { guide, nextStep, outcome, quickWorkout, summaryLine, type DayMode, type PlannedExercise } from '@coachmate/rules';
+import { guide, ledAmount, nextStep, outcome, quickWorkout, summaryLine, type DayMode, type PlannedExercise } from '@coachmate/rules';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState } from 'react-native';
 import type { Item, Session } from '../db/types';
@@ -43,7 +43,7 @@ export function useHome() {
     if (!home || !step || busy.current) return null;
     busy.current = true;
     try {
-      const item = home.items[step.index], log = { setNo: step.setNumber, weightKg: null, reps: item.repMin, repsLeft: null };
+      const item = home.items[step.index], log = { setNo: step.setNumber, weightKg: null, reps: ledAmount(exercise(item.exerciseId), item), repsLeft: null };
       let next: Home | null = { ...home, items: home.items.map((i) => (i !== item || what === 'end' ? i : what === 'log' ? { ...i, logs: [...i.logs, log] } : { ...i, status: what })) };
       if (home.id) {
         if (what === 'log') await repo.logSet(home.id, item, log, null);
@@ -62,8 +62,8 @@ export type HomeView = { big: string; unit: string; small: string; exerciseId: s
 export function useGuide(home: Home | null, held: boolean, speak: (text: string) => void, onSet: () => void): HomeView | null {
   const step = home && homeStep(home), item = step ? home.items[step.index] : null, key = item ? `${item.id}-${step!.setNumber}` : null;
   const first = !!home && home.items.every((i) => !i.logs.length && i.status === 'pending'), setNumber = step?.setNumber ?? 1;
-  const { exerciseId, repMin, sets, restSeconds } = item ?? { exerciseId: null, repMin: 0, sets: 0, restSeconds: 0 };
-  const plan = useMemo(() => (exerciseId ? guide(exercise(exerciseId), { amount: repMin, setNumber, sets, restBefore: setNumber > 1 ? restSeconds : 0, first }) : null), [exerciseId, repMin, sets, restSeconds, setNumber, first]);
+  const { exerciseId, sets, restSeconds } = item ?? { exerciseId: null, sets: 0, restSeconds: 0 }, led = item ? ledAmount(exercise(item.exerciseId), item) : 0;
+  const plan = useMemo(() => (exerciseId ? guide(exercise(exerciseId), { amount: led, setNumber, sets, restBefore: setNumber > 1 ? restSeconds : 0, first }) : null), [exerciseId, led, sets, restSeconds, setNumber, first]);
   const run = useRef({ key: '', ran: 0, cue: -1 }), act = useRef({ speak, onSet }), [at, setAt] = useState(0), [front, setFront] = useState(true);
   useEffect(() => { act.current = { speak, onSet }; });
   useEffect(() => { const sub = AppState.addEventListener('change', (s) => setFront(s === 'active')); return () => sub.remove(); }, []);
@@ -89,7 +89,7 @@ export function useGuide(home: Home | null, held: boolean, speak: (text: string)
   if (!plan || !item || !step) return null;
   const e = exercise(item.exerciseId), phase = plan.phases.find((p) => at < p.to) ?? plan.phases.at(-1)!, left = Math.max(0, Math.ceil(phase.to - at));
   const counted = Number.parseInt(plan.cues.findLast((c) => c.at <= at && (/^\d/.test(c.say) || c.say === 'Go.'))?.say ?? '0', 10) || 0;
-  const amount = `${item.repMin} ${e.measure === 'reps' ? 'reps' : 'seconds'}${e.perSide ? ' each side' : ''}`;
+  const amount = `${led} ${e.measure === 'reps' ? 'reps' : 'seconds'}${e.perSide ? ' each side' : ''}`;
   return {
     big: at >= plan.workEnd ? 'Done' : phase.kind === 'work' && e.measure === 'reps' ? String(counted) : String(left),
     unit: { rest: 'Rest', ready: 'Get ready', work: e.measure === 'reps' ? `of ${amount}` : 'seconds left' }[phase.kind],
