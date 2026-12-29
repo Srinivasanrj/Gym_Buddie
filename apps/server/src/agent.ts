@@ -1,7 +1,7 @@
 // The buddy as an agent: the AI leads the conversation and does things only through these tools. Nothing it does here is final:
 // the app checks each result against the user's own answers before anything is saved. Danger is also caught by fixed rules, outside the AI.
 import { EXERCISES } from '@coachmate/exercises';
-import { AI_ACTIONS, isNote, joinMemory, keepWishes, NOTES, PERSONAS, readMemory, REMEMBER, type ActionId, type Done, type Persona } from '@coachmate/rules';
+import { AI_ACTIONS, isNote, joinMemory, keepWishes, saidNumbers, type Wishes, NOTES, PERSONAS, readMemory, REMEMBER, type ActionId, type Done, type Persona } from '@coachmate/rules';
 import { APICallError, generateText, stepCountIs, tool, type LanguageModel, type LanguageModelUsage, type ModelMessage } from 'ai';
 import { z } from 'zod';
 import { again, CutOff } from './ai.ts';
@@ -17,6 +17,18 @@ type Turn = Done & { action: ActionId; urgent: boolean };
 const OFFERS = AI_ACTIONS.filter((a) => a !== 'none') as [ActionId, ...ActionId[]];
 
 const IDS = EXERCISES.map((e) => e.id) as [string, ...string[]];
+// The sets and reps in the user's own words, when the AI left them out. The AI's summary counts only for a number the user wrote earlier.
+function fillNumbers(w: Wishes, texts: string[], request: string) {
+  const now = saidNumbers(texts.at(-1) ?? ''), before = texts.slice(0, -1).map(saidNumbers), sum = saidNumbers(request);
+  const find = (k: 'sets' | 'reps') => now[k] || (before.some((b) => b[k] === sum[k]) ? sum[k] : 0);
+  const part = w.exercises.length > 0 && !w.only; // "a leg day with lunges, 3 sets of 12": the numbers belong to the lunges
+  const fill = (k: 'sets' | 'reps', of: 'sets' | 'amount') => {
+    if (w[k] || w.exercises.some((e) => e[of] && (k === 'sets' || inReps(e.id)))) return;
+    if (part) { for (const e of w.exercises) if (k === 'sets' || inReps(e.id)) e[of] = find(k); } else w[k] = find(k);
+  };
+  fill('sets', 'sets'); fill('reps', 'amount');
+}
+const inReps = (id: string) => EXERCISES.find((e) => e.id === id)?.measure === 'reps';
 const unasked = (a: Ask) => a.facts.some((f) => f.includes('until the user has answered the health question'));
 // How to open depends only on what is known, so the agent is told which of the two it is.
 const opening = (a: Ask) => { const name = a.facts.find((f) => f.startsWith('Name: '))?.slice(6).replace(/\.$/, ''); return name ? `You already know them: this is ${name}. Greet them by name, pick up one real thing from the facts, and do not introduce yourself or ask who they are.` : 'You have not met them yet. Say in one short line that you are their gym buddy, and ask what to call them.'; };
@@ -70,7 +82,8 @@ function toolsFor(a: Ask, did: Turn, make?: SessionMaker, spend?: Spend) {
         const hurt = new Set(did.memory?.sore ?? []), safe = (ids: string[]) => ids.filter((id) => !EXERCISES.find((e) => e.id === id)?.avoidFor.some((x) => hurt.has(x)));
         const allowed = { gym: safe(options.gym), home: safe(options.home) };
         if (!make || (!allowed.gym.length && !allowed.home.length)) return { made: false, why: 'Training is not possible for them right now.' };
-        const count = (n: number | undefined) => (n && n > 0 ? Math.round(n) : 0), wishes = { exercises: (exercises ?? []).map((e) => ({ id: e.id, sets: count(e.sets), amount: count(e.reps) })), only: !!only, sets: count(sets), reps: count(reps), place: place ?? null };
+        const count = (n: number | undefined) => (n && n > 0 ? Math.round(n) : 0), wishes: Wishes = { exercises: (exercises ?? []).map((e) => ({ id: e.id, sets: count(e.sets), amount: count(e.reps) })), only: !!only, sets: count(sets), reps: count(reps), place: place ?? null };
+        fillNumbers(wishes, a.messages.filter((m) => m.role === 'user').map((m) => m.text), request);
         const must = [wishes.exercises.length > 0 && `${only ? 'only these exercises' : 'with these exercises'}: ${wishes.exercises.map((e) => e.id).join(', ')}`, wishes.sets > 0 && `${wishes.sets} sets of each`, wishes.reps > 0 && `${wishes.reps} reps`, place && `at ${place === 'gym' ? 'the gym' : 'home'}`];
         try {
           const { sessions: all } = await make({ ...a, options: allowed, messages: [...a.messages.slice(0, -1), { role: 'user', text: `${request} (${[days > 1 ? `${Math.round(days)} days` : 'one workout only', minutes > 0 && `${minutes} minutes`, warmUp === false && 'no warm-up', ...must].filter(Boolean).join(', ')})` }] }, spend);
