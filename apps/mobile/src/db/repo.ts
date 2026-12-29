@@ -255,12 +255,12 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     ? db.run('DELETE FROM settings WHERE key = ?', [key])
     : db.run('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value', [key, JSON.stringify(value)]));
 
-  // Every set the user logged, with the day it was done. Voice-guided sets are left out: the app led them, but nobody counted.
+  // Every set the user logged or the camera counted, with the day it was done. Voice-guided sets are left out: the app led them, but nobody counted.
   async function allSets(): Promise<(DaySet & { exerciseId: string; sessionId: string })[]> {
     const rows = await db.all<{ exerciseId: string; sessionId: string; at: number; kg: number | null; reps: number }>(`
       SELECT e.exercise_id AS exerciseId, e.session_id AS sessionId, l.completed_at AS at, l.weight_kg AS kg, l.reps
       FROM set_logs l JOIN session_exercises e ON e.id = l.session_exercise_id JOIN sessions s ON s.id = e.session_id JOIN planned_workouts w ON w.id = s.planned_workout_id
-      WHERE l.reps > 0 AND w.kind = 'plan' ORDER BY l.completed_at`);
+      WHERE l.reps > 0 AND w.kind IN ('plan', 'free') ORDER BY l.completed_at`);
     return rows.map(({ at, ...r }) => ({ ...r, day: toDay(new Date(at)) }));
   }
 
@@ -450,6 +450,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     getFacts,
 
     getProgress: async (today: Day) => {
+      await queue; // a set that is still being saved belongs in here
       const sets = await allSets(), from = addDays(weekStart(today), -7 * (PROGRESS_WEEKS - 1));
       const plan = await workouts('date >= ? AND date <= ?', [from, today]);
       // The exercise trained in the most workouts, with weights first.
@@ -627,6 +628,7 @@ export async function openRepo(db: Db, uuid: () => string, now: () => number = D
     getMade: async (ids: readonly string[]) => (ids.length ? workouts(`id IN (${ids.map(() => '?').join(',')})`, [...ids]) : []),
     // Every session with a set, or stopped for safety, from one day to another, newest first.
     getCalendar: async (from: Day, to: Day): Promise<DoneSession[]> => {
+      await queue; // a set that is still being saved belongs in here
       const rows = await db.all<DoneExercise & Pick<DoneSession, 'id' | 'focus' | 'kind' | 'title'> & { started: number; ended: number; reason: EndReason | null; seen: number }>(`
         SELECT s.id, w.focus, w.kind, w.title, s.started_at AS started, COALESCE(s.ended_at, MAX(l.completed_at), s.started_at) AS ended, s.end_reason AS reason, e.exercise_id AS exerciseId,
           COUNT(l.id) AS sets, SUM(l.reps) AS amount, MAX(l.reps) AS best, MAX(l.weight_kg) AS kg, COALESCE(SUM(l.counted_by = 'camera'), 0) AS seen

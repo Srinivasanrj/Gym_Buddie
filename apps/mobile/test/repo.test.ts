@@ -369,6 +369,15 @@ test('progress comes from real sets only', async () => {
   assert.deepEqual(p.bests, [{ week: MON, kg: 12.5, reps: 7 }]);
   assert.equal(p.records[0].kg, 12.5);
 });
+test('sets the camera counted without a plan are in the records and trends too', async () => {
+  const { repo, clock } = await setup(), day = toDay(new Date(clock.t));
+  await repo.ensurePlans(day);
+  const set = { exerciseId: 'bodyweight-squat', reps: 12, rest: null, gaps: [2, 2], faults: [] };
+  const id = await repo.saveLiveSet(null, set, day), saving = repo.saveLiveSet(id, { ...set, reps: 15 }, day);
+  const p = await repo.getProgress(day); // asked for while a set is still being saved
+  assert.deepEqual([p.main, p.done, p.bests.map((b) => b.reps), p.records.map((r) => [r.exerciseId, r.reps])], ['bodyweight-squat', 1, [15], [['bodyweight-squat', 15]]]);
+  await saving;
+});
 test('one measurement a day, wrong ones refused, and deleted ones really gone', async () => {
   const { repo, raw } = await setup();
   await repo.saveMetric('weight', 80, MON); await repo.saveMetric('weight', 79.5, MON);
