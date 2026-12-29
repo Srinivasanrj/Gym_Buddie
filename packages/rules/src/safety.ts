@@ -3,7 +3,7 @@ import { LIMITS } from '@coachmate/config';
 
 export const RULES_VERSION = 1;
 
-export const DISCLAIMER = 'Gym Buddie does not replace a doctor, a trainer or a spotter.';
+export const DISCLAIMER = 'Gym Buddy does not replace a doctor, a trainer or a spotter.';
 
 export const SCREENING = [
   { id: 'heart', text: 'Has a doctor ever told you that you have a heart condition or high blood pressure?' },

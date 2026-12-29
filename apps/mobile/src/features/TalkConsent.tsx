@@ -15,7 +15,7 @@ export function TalkConsent({ onDone }: { onDone: (yes: boolean) => void }) {
       {step === 'ai' ? <AiConsent onDone={(yes) => { if (yes) setStep('mic'); else onDone(false); }} /> : (
         <>
           <T size="title">Turn on the microphone?</T>
-          <T>It stays on while this page is open, until you tap Mic off. Sound leaves your device only while somebody is talking. Gym Buddie never saves it.</T>
+          <T>It stays on while this page is open, until you tap Mic off. Sound leaves your device only while somebody is talking. Gym Buddy never saves it.</T>
           <T>Your voice goes through our server to Sarvam AI, which turns it into text. Please do not say names or phone numbers.</T>
           <Button big kind="primary" title="Let’s talk" onPress={() => { void repo.setMicExplained().catch(console.error); onDone(true); }} />
           <Button kind="text" title="Not now" onPress={() => onDone(false)} />

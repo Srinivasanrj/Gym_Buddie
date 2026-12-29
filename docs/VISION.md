@@ -1,10 +1,10 @@
-# Gym Buddie: vision and gaps
+# Gym Buddy: vision and gaps
 
 Written 27 December 2026. The gaps come from reading the code at commit `a58fec4`. The app and its tests were not run for this.
 
 ## The vision
 
-People are tired of health and gym apps that are really forms. Gym Buddie has no forms and no manual logging.
+People are tired of health and gym apps that are really forms. Gym Buddy has no forms and no manual logging.
 It is a personal Gen Z gym buddy that you talk to, and it gets to know you from the conversation.
 
 **The USP is the live session.** Put the phone on a tripod, turn on the camera and train. The buddy:

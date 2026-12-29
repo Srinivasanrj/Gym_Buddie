@@ -1,7 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import Svg, { Circle, G, Path, Rect } from 'react-native-svg';
 
-// Drawings from the Gym Buddie design. All decorative unless a label is given.
+// Drawings from the Gym Buddy design. All decorative unless a label is given.
 export function Rings({ color, right, top }: { color: string; right: number; top: number }) {
   return (
     <View style={[StyleSheet.absoluteFill, { overflow: 'hidden', pointerEvents: 'none' }]} aria-hidden>

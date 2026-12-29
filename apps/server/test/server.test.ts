@@ -100,7 +100,7 @@ test('the request carries the rules, the facts and the conversation, and the rep
   const { url, headers, body: b } = sent[0];
   assert.deepEqual([url, headers.get('api-subscription-key'), headers.get('authorization')], ['https://api.sarvam.ai/v2/chat/completions', 'test', null]);
   assert.deepEqual(b.messages.map((m: { role: string }) => m.role), ['system', 'user', 'assistant', 'user']);
-  assert.match(b.messages[0].content, /You are the buddy in Gym Buddie/);
+  assert.match(b.messages[0].content, /You are the buddy in Gym Buddy/);
   assert.match(b.messages[0].content, /Write in the letters named at the end/);
   assert.equal(b.messages[0].content.match(/<\/facts>/g)!.length, 1, 'facts cannot close their own block');
   assert.deepEqual([b.model, b.max_tokens > 0, b.tools.map((t: { function: { name: string } }) => t.function.name)], ['sarvam-105b-conversations', true, ['emergency', 'show_button']]);

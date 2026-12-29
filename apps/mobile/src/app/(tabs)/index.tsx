@@ -179,7 +179,7 @@ export default function Chat() {
           {asking.kind === 'mic' && (
             <>
               <T size="title">Speak to your coach?</T>
-              <T>I listen only after you tap Speak, and stop when you stop talking. Gym Buddie never saves the sound.</T>
+              <T>I listen only after you tap Speak, and stop when you stop talking. Gym Buddy never saves the sound.</T>
               <T>{chat.allowed ? 'Your voice goes through our server to Sarvam AI, which turns it into text. You can speak English, Hindi, Tamil or a mix. Please do not say names or phone numbers.' : 'Your device turns your voice into text, and its maker (such as Google or Apple) may process the sound to do that.'}</T>
               <Button big kind="primary" title="Continue" onPress={() => { setAsking(null); void repo.setMicExplained().catch(console.error); void mic.start(); }} />
               <Button kind="text" title="Not now" onPress={() => setAsking(null)} />

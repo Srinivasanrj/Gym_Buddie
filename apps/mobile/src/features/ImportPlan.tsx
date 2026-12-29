@@ -47,7 +47,7 @@ export function ImportPlan({ onSheet, onChanged }: { onSheet: (sheet: ReactNode)
   const use = async () => {
     try { const n = await repo.applyChoices(offer!.changes, today()); setOffer(null); setNote(n ? 'Done. Your plan is updated.' : 'Nothing was changed.'); onChanged(); } catch (e) { console.error(e); setNote('That was not saved. Try again.'); }
   };
-  const why = (f: Found) => (!f.id ? 'not in Gym Buddie yet' : offer!.used.has(f.id) ? `in your plan as ${exercise(f.id).name}` : `${exercise(f.id).name} does not fit your free days, equipment or areas to protect`);
+  const why = (f: Found) => (!f.id ? 'not in Gym Buddy yet' : offer!.used.has(f.id) ? `in your plan as ${exercise(f.id).name}` : `${exercise(f.id).name} does not fit your free days, equipment or areas to protect`);
   return (
     <Card>
       <T size="heading">Bring a trainer’s plan</T>
