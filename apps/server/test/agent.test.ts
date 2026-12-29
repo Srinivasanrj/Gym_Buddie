@@ -93,3 +93,17 @@ test('a sore joint is answered, and is not an emergency', async () => {
   const danger = agent([[['emergency', { sign: 'chest_pain' }]], 'Hmm']);
   assert.deepEqual((await answer(wire('me duele el pecho'), danger.model)).body, { source: 'safety_rule', symptom: null });
 });
+test('a number of sets or reps that the AI forgot is taken from what the user wrote', async () => {
+  const make: SessionMaker = async () => ({ sessions: [{ ...push, exercises: [{ id: 'push-up', sets: 2, amount: 8, rest: 60 }, { id: 'reverse-lunge', sets: 2, amount: 8, rest: 60 }] }] }), both = { gym: ['push-up', 'reverse-lunge', 'plank'], home: ['push-up', 'reverse-lunge', 'plank'] };
+  const run = async (said: string[], more: object, request = 'a workout') => {
+    const body = { ...wire('x', [], { options: both }), messages: said.map((text, i) => ({ id: String(i), role: 'user', parts: [{ type: 'text', text }] })) };
+    const r = (await answer(body, agent([[['make_workout', { days: 1, minutes: 0, warm_up: 'not_said', request, ...more }]], 'Done.'], make).model)).body as { sessions: { exercises: { id: string; sets: number; amount: number }[] }[] };
+    return r.sessions[0].exercises.map((e) => [e.sets, e.amount]);
+  };
+  const two = { exercises: [{ id: 'push-up' }, { id: 'reverse-lunge' }], only: true };
+  assert.deepEqual(await run(['push-ups and lunges only, 3 sets of 12'], two), [[3, 12], [3, 12]]);
+  assert.deepEqual(await run(['push-ups 3x12'], { exercises: [{ id: 'push-up' }], only: false }), [[3, 12], [2, 8]], 'only for the one they named');
+  assert.deepEqual(await run(['push-ups 3 sets of 12'], { ...two, sets: 4, reps: 15 }), [[4, 15], [4, 15]], 'the AI heard it itself');
+  assert.deepEqual(await run(['push-ups, 3 sets of 12', 'no pain at all'], two, 'push-ups, 3 sets of 12'), [[3, 12], [3, 12]], 'said before the health question');
+  assert.deepEqual(await run(['make me something'], {}, '5 sets of 20 reps'), [[2, 8], [2, 8]], 'never a number that only the AI wrote');
+});

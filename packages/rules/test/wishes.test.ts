@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { exercise } from '@coachmate/exercises';
-import { customWorkout, guide, keepWishes, ledAmount, optionsFor, planDraft, quickWorkout, type CustomDraft, type PlanInput, type Wishes } from '../src/index.ts';
+import { customWorkout, guide, keepWishes, ledAmount, optionsFor, planDraft, quickWorkout, saidNumbers, type CustomDraft, type PlanInput, type Wishes } from '../src/index.ts';
 
 const DAY = '2026-12-28', input: PlanInput = { goal: 'muscle', experience: 'intermediate', injuries: [], equipment: [], freeDays: [], training: 'full' };
 const allowed = optionsFor(input), none: Wishes = { exercises: [], only: false, sets: 0, reps: 0, place: null };
@@ -51,4 +51,9 @@ test('the place fits what they named, and a squat at home needs no dumbbell', ()
 test('over several days a named exercise stays on its day, and a forgotten one is added once', () => {
   const { sessions } = keepWishes([draft({ exercises: [e('plank', 2, 30)] }), draft({ inDays: 2, exercises: [e('push-up')] })], { ...none, exercises: [x('push-up'), x('reverse-lunge')], only: true }, allowed);
   assert.deepEqual(sessions.map((s) => s.exercises.map((p) => p.id)), [['reverse-lunge', 'plank'], ['push-up']]);
+});
+test('sets and reps are read from the words of the user', () => {
+  const said = (t: string) => { const { sets, reps } = saidNumbers(t); return [sets, reps]; };
+  for (const [t, want] of [['squats and push-ups only, 3 sets of 12', [3, 12]], ['push ups 4x15', [4, 15]], ['4 × 8 bench press', [4, 8]], ['enakku squats 5 sets 10 reps mattum venum', [5, 10]], ['15 reps each', [0, 15]], ['3 sets of 12 reps', [3, 12]], ['3 Sets please', [3, 0]],
+    ['3 sets of plank 45 seconds', [3, 0]], ['3 sets of 45 seconds', [3, 0]], ['3x45s plank', [0, 0]], ['4 sets of 12 squats and 3 sets of 15 lunges', [0, 0]], ['make me a 12 minute chest workout', [0, 0]], ['I have two 7.5 kg dumbbells', [0, 0]], ['3 x 20 minutes', [0, 0]], ['', [0, 0]]] as const) assert.deepEqual(said(t), want, t);
 });
